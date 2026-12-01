@@ -1274,23 +1274,36 @@
         return `${v.plataforma}:${idGenerico ? v.url : v.videoId}`;
     }
 
-    // Verifica se um elemento ou atividade do Moodle está oculto para estudantes (ex: vídeo antigo substituído e ocultado)
+    // Verifica se um elemento ou atividade do Moodle está realmente oculto para estudantes
+    // (atividades com "Restringir acesso" também usam `.dimmed`, mas possuem `.availabilityinfo` e não devem ser ignoradas)
     function elementoEstaOcultoNoMoodle(el) {
         if (!el || typeof el.closest !== 'function') return false;
         const ancestralOculto = el.closest(
             'li.section.hidden, .course-section.hidden, li.tile.hidden, ' +
-            'li.activity.dimmed, li.activity.ishidden, .activity-item.hiddenactivity, ' +
-            '.dimmed_text, [data-visible="0"]'
+            'li.activity.ishidden, .activity-item.hiddenactivity, [data-visible="0"]'
         );
         if (ancestralOculto) return true;
+
         const itemAtiv = el.closest('li.activity, .activity-item');
         if (itemAtiv) {
-            const badges = itemAtiv.querySelectorAll('.badge, .availabilityinfo, [data-region="visibility"]');
+            const badges = itemAtiv.querySelectorAll('.badge, [data-region="visibility"]');
             for (const b of badges) {
                 const txt = (b.textContent || '').toLowerCase();
                 if (txt.includes('oculto para estudantes') || txt.includes('hidden from students')) {
                     return true;
                 }
+            }
+            const estaEsmaecido = itemAtiv.classList.contains('dimmed') ||
+                itemAtiv.classList.contains('stealth') ||
+                Boolean(el.closest('.dimmed_text'));
+            if (estaEsmaecido && !itemAtiv.querySelector('.availabilityinfo, .section_availability')) {
+                return true;
+            }
+        } else {
+            const sec = el.closest('li.section, .course-section, li.tile');
+            const secEsmaecida = Boolean(el.closest('.dimmed_text')) || (sec && sec.classList.contains('dimmed'));
+            if (secEsmaecida && (!sec || !sec.querySelector('.section_availability, .availabilityinfo'))) {
+                return true;
             }
         }
         return false;
@@ -1310,9 +1323,36 @@
 
         const lower = urlLimpa.toLowerCase();
         const mimeLower = String(mimeType || '').toLowerCase().trim();
+        const temExtensaoVideo = REGEX_EXTENSAO_FORMATO_VIDEO.test(lower) || /\.(mp4|m3u8|webm|mov|m4v|ogv)(\b|[?&#]|$)/i.test(lower);
 
-        // 1. PANDA VIDEO (ex: https://player-vz-985fb68b-fc9.tv.pandavideo.com.br/embed/?v=b395b6f9-f813-4777-847b-da91bf694cb1)
+        // 1. BLOQUEIO ESTRITO DE ÁUDIOS PUROS (.mp3, .wav, .ogg, .m4a, etc.), TRACKERS E ARQUIVOS NÃO-VÍDEO (CSS, JS, Imagens, PDF, etc.)
+        if (
+            REGEX_EXTENSAO_AUDIO_PURO.test(lower) ||
+            lower.includes('soundcloud.com') ||
+            lower.includes('open.spotify.com') ||
+            lower.includes('anchor.fm') ||
+            lower.includes('vocaroo.com') ||
+            lower.includes('podbean.com') ||
+            lower.includes('spreaker.com') ||
+            lower.includes('googletagmanager.com') ||
+            lower.includes('recaptcha') ||
+            lower.includes('doubleclick.net') ||
+            lower.includes('facebook.com/tr') ||
+            /\.(pdf|png|jpe?g|gif|svg|webp|docx?|xlsx?|pptx?|zip|rar|css|js|json|xml|vtt|srt|html?)(\?|#|$)/i.test(lower) ||
+            (/\.(php)(\?|#|$)/i.test(lower) && !temExtensaoVideo && !mimeLower.startsWith('video/') && !(origemTag === 'iframe' && ehUrlPanda(lower)))
+        ) {
+            return null;
+        }
+        // Se o MIME type for audio/* e a URL não tiver extensão explícita de formato de vídeo (.mp4, .webm, .mov), é áudio puro -> ignora!
+        if (mimeLower.startsWith('audio/') && !temExtensaoVideo) {
+            return null;
+        }
+
+        // 2. PANDA VIDEO (ex: https://player-vz-985fb68b-fc9.tv.pandavideo.com.br/embed/?v=b395b6f9-f813-4777-847b-da91bf694cb1)
         if (ehUrlPanda(lower)) {
+            if (origemTag === 'script' && !/embed|playlist\.m3u8|\.mp4|\?v=[a-f0-9-]{12,}/i.test(lower)) {
+                return null;
+            }
             let pandaId = '';
             const mParamV = urlLimpa.match(/[?&]v=([a-f0-9-]{12,64})/i);
             if (mParamV) {
@@ -1327,28 +1367,6 @@
                 url: urlLimpa,
                 videoId: pandaId || 'Panda-Embed'
             };
-        }
-
-        // 2. BLOQUEIO ESTRITO DE ÁUDIOS PUROS (.mp3, .wav, .ogg, .m4a, .aac, etc.), PLAYERS DE ÁUDIO E ARQUIVOS NÃO-VÍDEO (PDF, Imagens, Docs)
-        if (
-            REGEX_EXTENSAO_AUDIO_PURO.test(lower) ||
-            lower.includes('soundcloud.com') ||
-            lower.includes('open.spotify.com') ||
-            lower.includes('anchor.fm') ||
-            lower.includes('vocaroo.com') ||
-            lower.includes('podbean.com') ||
-            lower.includes('spreaker.com') ||
-            lower.includes('googletagmanager.com') ||
-            lower.includes('recaptcha') ||
-            lower.includes('doubleclick.net') ||
-            lower.includes('facebook.com/tr') ||
-            /\.(pdf|png|jpe?g|gif|svg|webp|docx?|xlsx?|pptx?|zip|rar|css|js|json|xml|vtt|srt|html?|php)(\?|#|$)/i.test(lower)
-        ) {
-            return null;
-        }
-        // Se o MIME type for audio/* e a URL não tiver extensão explícita de formato de vídeo (.mp4, .webm, .mov), é áudio puro -> ignora!
-        if (mimeLower.startsWith('audio/') && !REGEX_EXTENSAO_FORMATO_VIDEO.test(lower)) {
-            return null;
         }
 
         // 3. YOUTUBE (Vídeo fora do modelo Panda)
@@ -1550,18 +1568,38 @@
             }
         });
 
-        // 4. Links de fallback de mídia do Moodle (.mediafallbacklink ou .urlworkaround de atividade mod/url)
-        containerEl.querySelectorAll('a.mediafallbacklink[href], .urlworkaround a[href]').forEach(a => {
+        // 4. Links de mídia em texto, páginas, rótulos e fallbacks (.mediafallbacklink, .urlworkaround, conteúdo da atividade)
+        containerEl.querySelectorAll('a[href]').forEach(a => {
             if (a.closest('audio, video') || elementoEstaOcultoNoMoodle(a)) return;
-            const href = a.getAttribute('href') || '';
+            const href = (a.getAttribute('href') || '').trim();
+            if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+            if (!a.classList.contains('mediafallbacklink') && !a.closest('.urlworkaround')) {
+                // Só verifica links externos ou de arquivo de mídia fora de botões de edição/navegação do Moodle
+                try {
+                    const uObj = new URL(href, baseUrl || window.location.href);
+                    if (uObj.origin === window.location.origin && !REGEX_EXTENSAO_FORMATO_VIDEO.test(uObj.href)) {
+                        return;
+                    }
+                } catch (e) {
+                    return;
+                }
+            }
             registrarUrlCandidata(href, 'link', '', obterBlocoDoElemento(a), a);
         });
 
-        // 5. Fallback de URLs do Panda Video (player-vz-...tv.pandavideo.com.br/embed/?v=...) embutidas em scripts/atributos
-        const htmlBruto = containerEl.innerHTML || '';
-        const regexPandaBruto = /https?:\/\/(?:player-vz-[a-z0-9-]+\.tv\.pandavideo\.com(?:\.br)?|[^\s"'<>\\]*pandavideo\.com(?:\.br)?)\/[^\s"'<>\\]+/gi;
-        const matchesPanda = htmlBruto.replace(/\\\//g, '/').match(regexPandaBruto) || [];
-        matchesPanda.forEach(u => registrarUrlCandidata(u, 'script', '', nomeBlocoPadrao));
+        // 5. Fallback de URLs em <script> (Panda embed ou H5PIntegration com YouTube/Vimeo/MP4/Panda), ignorando scripts dentro de atividades ocultas
+        containerEl.querySelectorAll('script').forEach(sc => {
+            if (elementoEstaOcultoNoMoodle(sc)) return;
+            const txtSc = (sc.textContent || '').replace(/\\\//g, '/');
+            if (!txtSc) return;
+            const matchesPanda = txtSc.match(/https?:\/\/(?:player-vz-[a-z0-9-]+\.tv\.pandavideo\.com(?:\.br)?|[^\s"'<>\\]*pandavideo\.com(?:\.br)?)\/[^\s"'<>\\]+/gi) || [];
+            matchesPanda.forEach(u => registrarUrlCandidata(u, 'script', '', obterBlocoDoElemento(sc), sc));
+
+            if (/H5PIntegration/i.test(txtSc)) {
+                const matchesH5p = txtSc.match(/https?:\/\/[^\s"'<>\\]+/gi) || [];
+                matchesH5p.forEach(u => registrarUrlCandidata(u, 'script', '', obterBlocoDoElemento(sc), sc));
+            }
+        });
 
         return encontrados;
     }
@@ -1604,22 +1642,86 @@
     }
 
     function obterSesskeyMoodle(docOpcional) {
+        const tentarEmDoc = (d) => {
+            if (!d) return '';
+            const inp = d.querySelector('input[name="sesskey"]');
+            if (inp && inp.value) return inp.value;
+            const linkSess = d.querySelector('a[href*="sesskey="]');
+            if (linkSess) {
+                const m = (linkSess.getAttribute('href') || '').match(/[?&]sesskey=([^&#]+)/);
+                if (m) return m[1];
+            }
+            const scripts = d.querySelectorAll('script');
+            for (const sc of scripts) {
+                const txt = sc.textContent || '';
+                if (!txt.includes('sesskey')) continue;
+                const mJson = txt.match(/"sesskey"\s*:\s*"([^"]+)"/);
+                if (mJson) return mJson[1];
+            }
+            return '';
+        };
+
+        if (docOpcional && docOpcional !== document) {
+            const doDoc = tentarEmDoc(docOpcional);
+            if (doDoc) return doDoc;
+        }
         if (window.M && window.M.cfg && window.M.cfg.sesskey) {
             return window.M.cfg.sesskey;
         }
-        const alvoDoc = docOpcional || document;
-        const inp = alvoDoc.querySelector('input[name="sesskey"]');
-        if (inp && inp.value) return inp.value;
-        const linkSess = alvoDoc.querySelector('a[href*="sesskey="]');
-        if (linkSess) {
-            const m = (linkSess.getAttribute('href') || '').match(/[?&]sesskey=([^&#]+)/);
-            if (m) return m[1];
-        }
-        return '';
+        return tentarEmDoc(docOpcional || document);
     }
 
-    async function buscarHtmlSecaoFormatTilesAjax(courseId, sectionNum, sesskey, sinalAbort) {
-        if (!courseId || !sectionNum) return null;
+    function extrairContextIdDeDoc(doc) {
+        if (!doc) return null;
+        if (doc.body && doc.body.className) {
+            const mBody = doc.body.className.match(/\bcontext-(\d+)\b/);
+            if (mBody) return parseInt(mBody[1], 10);
+        }
+        const scripts = doc.querySelectorAll('script');
+        for (const sc of scripts) {
+            const txt = sc.textContent || '';
+            const mCtx = txt.match(/"contextid"\s*:\s*(\d+)/) || txt.match(/courseContextId\D{1,12}(\d+)/);
+            if (mCtx) return parseInt(mCtx[1], 10);
+        }
+        return null;
+    }
+
+    async function buscarHtmlSecaoFormatTilesAjax(courseId, sectionNum, sesskey, sinalAbort, { contextId = null, trueSectionId = null } = {}) {
+        if (!courseId || (!sectionNum && !trueSectionId)) return null;
+        const parser = new DOMParser();
+
+        // 1. Endpoint oficial do format_tiles no Moodle 4.x: core_get_fragment (format_tiles / get_cm_list)
+        if (sesskey && contextId && trueSectionId) {
+            try {
+                const urlFrag = `${window.location.origin}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=core_get_fragment`;
+                const payloadFrag = [{
+                    index: 0,
+                    methodname: 'core_get_fragment',
+                    args: {
+                        component: 'format_tiles',
+                        callback: 'get_cm_list',
+                        contextid: Number(contextId),
+                        args: [{ name: 'sectionid', value: String(trueSectionId) }]
+                    }
+                }];
+                const resFrag = await fetch(urlFrag, {
+                    method: 'POST',
+                    credentials: 'include',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payloadFrag),
+                    signal: sinalAbort
+                });
+                if (resFrag.ok) {
+                    const jsonFrag = await resFrag.json();
+                    if (Array.isArray(jsonFrag) && jsonFrag[0] && !jsonFrag[0].error && jsonFrag[0].data && typeof jsonFrag[0].data.html === 'string' && jsonFrag[0].data.html.trim()) {
+                        return parser.parseFromString(jsonFrag[0].data.html, 'text/html');
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // 2. Fallback para versões antigas do format_tiles
         if (sesskey) {
             try {
                 const urlAjax = `${window.location.origin}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=format_tiles_get_single_section_page_html`;
@@ -1628,7 +1730,7 @@
                     methodname: 'format_tiles_get_single_section_page_html',
                     args: {
                         courseid: Number(courseId),
-                        sectionid: Number(sectionNum),
+                        sectionid: Number(trueSectionId || sectionNum),
                         setjsused: true
                     }
                 }];
@@ -1642,15 +1744,15 @@
                 });
                 if (res.ok) {
                     const json = await res.json();
-                    if (Array.isArray(json) && json[0] && !json[0].error && json[0].data && typeof json[0].data.html === 'string') {
-                        const parser = new DOMParser();
+                    if (Array.isArray(json) && json[0] && !json[0].error && json[0].data && typeof json[0].data.html === 'string' && json[0].data.html.trim()) {
                         return parser.parseFromString(json[0].data.html, 'text/html');
                     }
                 }
             } catch (e) {}
         }
 
-        // Fallback direto para a página da seção isolando apenas o elemento da seção solicitada
+        // 3. Fallback direto para a página da seção isolando apenas o elemento da seção solicitada
+        if (!sectionNum) return null;
         try {
             const urlSecao = `${window.location.origin}/course/view.php?id=${courseId}&section=${sectionNum}`;
             const { doc } = await buscarDocumentoHtmlMoodle(urlSecao, sinalAbort);
@@ -1658,10 +1760,9 @@
             const secIsolada = doc.getElementById(`section-${sectionNum}`) ||
                 doc.querySelector(`li.section[data-section="${sectionNum}"], .course-section[data-section="${sectionNum}"], .course-section[data-number="${sectionNum}"]`);
             if (secIsolada) {
-                const parser = new DOMParser();
                 return parser.parseFromString(secIsolada.outerHTML, 'text/html');
             }
-            return doc;
+            return null;
         } catch (e) {
             return null;
         }
@@ -1767,6 +1868,7 @@
 
         const area = obterAreaPrincipalMoodle(doc);
         const courseId = extrairCourseIdDeUrlOuDoc(urlFinal, doc);
+        const courseContextId = extrairContextIdDeDoc(doc);
         const sesskey = obterSesskeyMoodle(doc);
         const tituloRealEncontro = tituloEncontro || obterTituloDocumentoMoodle(doc) || 'Encontro';
 
@@ -1799,7 +1901,11 @@
         ];
 
         const secoesInline = Array.from(area.querySelectorAll(seletoresSecoes.join(', ')))
-            .filter(secEl => !elementoEstaOcultoNoMoodle(secEl) && secEl.querySelectorAll('li.section, .course-section').length <= 1);
+            .filter(secEl => {
+                if (elementoEstaOcultoNoMoodle(secEl)) return false;
+                const paiSec = secEl.parentElement ? secEl.parentElement.closest('li.section, .course-section, .delegated-section, .modtype_subsection') : null;
+                return !paiSec;
+            });
         const secNumsJaComConteudoInline = new Set();
 
         secoesInline.forEach((secEl, idx) => {
@@ -1820,19 +1926,23 @@
 
         // 2. Verifica Tiles (format_tiles) cujo conteúdo não estava carregado inline no HTML inicial
         const tiles = Array.from(area.querySelectorAll('li.tile, .tile[data-section]'))
-            .filter(el => !elementoEstaOcultoNoMoodle(el) && el.querySelectorAll('li.tile').length <= 1);
+            .filter(el => !elementoEstaOcultoNoMoodle(el) && !(el.parentElement && el.parentElement.closest('li.tile')));
 
         for (const tileEl of tiles) {
             if (sinalAbort && sinalAbort.aborted) break;
             const secAttr = tileEl.getAttribute('data-section') || '';
             const mIdTile = (tileEl.id || '').match(/^tile-(\d+)$/i);
             const secNum = secAttr ? parseInt(secAttr, 10) : (mIdTile ? parseInt(mIdTile[1], 10) : null);
+            const trueSectionId = tileEl.getAttribute('data-true-sectionid') || tileEl.getAttribute('data-sectionid') || '';
             const nomeBloco = obterTituloProprioDaSecao(tileEl) || (secNum ? `Bloco ${secNum}` : 'Bloco do Encontro');
 
-            if (secNum && secNum > 0 && !secNumsJaComConteudoInline.has(secNum) && courseId) {
-                const docTile = await buscarHtmlSecaoFormatTilesAjax(courseId, secNum, sesskey, sinalAbort);
+            if (((secNum && secNum > 0 && !secNumsJaComConteudoInline.has(secNum)) || (!secNum && trueSectionId)) && courseId) {
+                const docTile = await buscarHtmlSecaoFormatTilesAjax(courseId, secNum, sesskey, sinalAbort, {
+                    contextId: courseContextId,
+                    trueSectionId
+                });
                 if (docTile) {
-                    secNumsJaComConteudoInline.add(secNum);
+                    if (secNum) secNumsJaComConteudoInline.add(secNum);
                     const areaTile = obterAreaPrincipalMoodle(docTile) || docTile.body;
                     acumularVideos(extrairVideosDeContainer(areaTile, urlFinal, nomeBloco));
                     registrarAtividadesDeBloco(areaTile, nomeBloco);
@@ -1846,8 +1956,9 @@
             registrarAtividadesDeBloco(area, 'Encontro Geral');
         }
 
-        // 4. Inspeciona sub-atividades (Página, URL, H5P, Livro, Lição — ignorando atividades ocultas e PDFs)
-        for (const linkAtiv of linksAtividadesVideo.slice(0, 30)) {
+        // 4. Inspeciona sub-atividades (Página, URL, H5P, Livro + capítulos, Lição — ignorando atividades ocultas e PDFs)
+        for (let idxAtiv = 0; idxAtiv < linksAtividadesVideo.length && idxAtiv < 40; idxAtiv++) {
+            const linkAtiv = linksAtividadesVideo[idxAtiv];
             if (sinalAbort && sinalAbort.aborted) break;
             try {
                 const { doc: docAtiv, urlFinal: uAtiv } = await buscarDocumentoHtmlMoodle(linkAtiv.url, sinalAbort);
@@ -1855,7 +1966,17 @@
                 const infoRedir = classificarUrlMidiaVideo(uAtiv, 'link', '');
                 if (infoRedir) acumularVideos([{ ...infoRedir, bloco: rotuloBlocoAtiv }]);
                 if (docAtiv) {
-                    acumularVideos(extrairVideosDeContainer(obterAreaPrincipalMoodle(docAtiv), uAtiv, rotuloBlocoAtiv));
+                    const areaAtiv = obterAreaPrincipalMoodle(docAtiv);
+                    acumularVideos(extrairVideosDeContainer(areaAtiv, uAtiv, rotuloBlocoAtiv));
+                    if (/\/mod\/book\/view\.php/i.test(uAtiv) && areaAtiv) {
+                        docAtiv.querySelectorAll('a[href*="/mod/book/view.php"][href*="chapterid="]').forEach(capA => {
+                            const uCap = normalizarUrlMoodle(capA.getAttribute('href'), uAtiv);
+                            if (uCap && !urlsAtivVistas.has(uCap) && linksAtividadesVideo.length < 40) {
+                                urlsAtivVistas.add(uCap);
+                                linksAtividadesVideo.push({ url: uCap, titulo: linkAtiv.titulo, bloco: rotuloBlocoAtiv });
+                            }
+                        });
+                    }
                 }
             } catch (e) {}
         }
@@ -1952,18 +2073,77 @@
         const encontros = [];
         const vistos = new Set();
 
-        const linksCurso = Array.from(area.querySelectorAll('.coursebox .coursename a[href*="/course/view.php"], .courses a.aalink[href*="/course/view.php"], a[href*="/course/view.php?id="]'));
+        const linksCurso = Array.from(area.querySelectorAll(
+            '.coursebox .coursename a[href*="/course/view.php"], ' +
+            '.dashboard-card a.coursename[href*="/course/view.php"], ' +
+            '.courses a.aalink[href*="/course/view.php"], ' +
+            'a[href*="/course/view.php?id="]'
+        ));
         linksCurso.forEach(a => {
             if (a.classList.contains('btn') && !a.closest('.coursename')) return;
+            if (a.closest('nav.breadcrumb, #page-navbar, .course-content')) return;
             const u = normalizarUrlMoodle(a.getAttribute('href'), baseUrl);
             if (!u || vistos.has(u)) return;
+            const uCanon = u.replace(/&section=\d+.*$/i, '');
+            if (vistos.has(uCanon)) return;
             const tit = obterTituloElementoComFallback(a);
             if (!tit || /^(i|info|resumo)$/i.test(tit)) return;
             vistos.add(u);
-            encontros.push({ url: u, titulo: tit });
+            vistos.add(uCanon);
+            encontros.push({ url: uCanon, titulo: tit });
         });
 
         return encontros;
+    }
+
+    function extrairCategoriasContextoDeDoc(doc, baseUrl) {
+        if (!doc) return { categorias: [], nomeModuloSugerido: '' };
+        const categorias = [];
+        const vistas = new Set();
+        const origin = (() => {
+            try { return new URL(baseUrl || window.location.href).origin; } catch (e) { return window.location.origin; }
+        })();
+
+        // Categoria folha do <body class="... category-15 ...">
+        if (doc.body && doc.body.className) {
+            const mCat = doc.body.className.match(/\bcategory-(\d+)\b/);
+            if (mCat) {
+                const urlFolha = `${origin}/course/index.php?categoryid=${mCat[1]}`;
+                vistas.add(urlFolha);
+                categorias.push({ url: urlFolha, titulo: 'Módulo deste Encontro', ehFolha: true });
+            }
+        }
+
+        // Trilhas do breadcrumb (pula drawers/navegação lateral)
+        const breadLinks = Array.from(doc.querySelectorAll('nav[aria-label] .breadcrumb a[href*="categoryid="], .breadcrumb a[href*="categoryid="], #page-navbar a[href*="categoryid="]'));
+        for (let i = breadLinks.length - 1; i >= 0; i--) {
+            const a = breadLinks[i];
+            const u = normalizarUrlMoodle(a.getAttribute('href'), baseUrl);
+            const t = limparTextoMoodle(a);
+            if (u && t && !vistas.has(u)) {
+                vistas.add(u);
+                categorias.push({ url: u, titulo: t, ehFolha: false });
+            }
+        }
+
+        const breadSpans = Array.from(doc.querySelectorAll('nav[aria-label] .breadcrumb li, .breadcrumb li, #page-navbar li'))
+            .map(li => limparTextoMoodle(li))
+            .filter(t => t && !/^(p[aá]gina\s+inicial|painel|meus\s+cursos|cursos|home|dashboard)$/i.test(t));
+
+        const tituloCurso = obterTituloDocumentoMoodle(doc);
+        let nomeModuloSugerido = '';
+        for (let i = breadSpans.length - 1; i >= 0; i--) {
+            if (breadSpans[i] && breadSpans[i] !== tituloCurso) {
+                nomeModuloSugerido = breadSpans[i];
+                break;
+            }
+        }
+
+        if (categorias[0] && categorias[0].ehFolha && nomeModuloSugerido) {
+            categorias[0].titulo = `Módulo deste Encontro (${nomeModuloSugerido})`;
+        }
+
+        return { categorias, nomeModuloSugerido };
     }
 
     async function buscarTodosEncontrosDoModulo(urlModulo, docInicial = null, sinalAbort = null) {
@@ -2014,7 +2194,14 @@
 
     function obterNomeModuloDeDocCategoria(doc) {
         if (!doc) return '';
-        const selCat = doc.querySelector('.coursecat-management select option[selected], .jumpmenu select option[selected], select[name="categoryid"] option[selected], #region-main select option[selected]');
+        const selCat = doc.querySelector(
+            'select.urlselect[name="jump"] option[selected], ' +
+            'select[name="jump"] option[selected], ' +
+            '.coursecat-management select option[selected], ' +
+            '.jumpmenu select option[selected], ' +
+            'select[name="categoryid"] option[selected], ' +
+            '#region-main .urlselect select option[selected]'
+        );
         if (selCat) {
             const partes = (selCat.textContent || '').split('/').map(s => s.trim()).filter(Boolean);
             if (partes.length > 0) return partes[partes.length - 1];
@@ -2037,7 +2224,7 @@
             modulos.push({ url: u, titulo: tit });
         });
 
-        const selectCat = area.querySelector('select[name="categoryid"], .jumpmenu select, form select');
+        const selectCat = area.querySelector('select[name="jump"], select[name="categoryid"], .urlselect select, .jumpmenu select');
         if (selectCat && selectCat.options) {
             Array.from(selectCat.options).forEach(op => {
                 const val = (op.value || '').trim();
@@ -2100,7 +2287,7 @@
                     display: block !important;
                     max-height: 44vh !important;
                     min-height: 220px !important;
-                    overflow-y: scroll !important;
+                    overflow-y: auto !important;
                     overflow-x: auto !important;
                     border: 1px solid #94a3b8 !important;
                     border-radius: 10px !important;
@@ -2184,6 +2371,13 @@
         topo.appendChild(btnFecharModal);
         janela.appendChild(topo);
 
+        const onKeyEscPanda = (ev) => {
+            if (ev.key === 'Escape' && overlay.style.display !== 'none') {
+                overlay.style.display = 'none';
+            }
+        };
+        document.addEventListener('keydown', onKeyEscPanda);
+
         const corpoModal = document.createElement('div');
         corpoModal.className = 'dema-corpo-modal';
         janela.appendChild(corpoModal);
@@ -2208,30 +2402,34 @@
 
         const encontrosNaPaginaAtual = extrairEncontrosDeDocModulo(document, window.location.href);
         const subModulosNaPaginaAtual = extrairSubcategoriasModulosDeDoc(document, window.location.href);
+        const { categorias: categoriasContextoAtual, nomeModuloSugerido: modSugeridoAtual } = extrairCategoriasContextoDeDoc(document, window.location.href);
         const ehPaginaDeEncontroUnico = /\/course\/view\.php\?[^#]*\bid=\d+/i.test(window.location.href);
+        const opcoesSelectVistas = new Set();
+
+        function adicionarOpcaoModulo(urlOp, textoOp) {
+            const norm = normalizarUrlMoodle(urlOp, window.location.href);
+            if (!norm || opcoesSelectVistas.has(norm)) return;
+            opcoesSelectVistas.add(norm);
+            const op = document.createElement('option');
+            op.value = norm;
+            op.textContent = textoOp;
+            selectModuloAlvo.appendChild(op);
+        }
 
         if (encontrosNaPaginaAtual.length > 0) {
-            const opAtual = document.createElement('option');
-            opAtual.value = window.location.href;
-            opAtual.textContent = `📍 Módulo Atual na Tela: ${nomeModuloAtualCarregado} (${encontrosNaPaginaAtual.length}+ encontros)`;
-            selectModuloAlvo.appendChild(opAtual);
+            adicionarOpcaoModulo(window.location.href, `📍 Módulo Atual na Tela: ${nomeModuloAtualCarregado} (${encontrosNaPaginaAtual.length}+ encontros)`);
         }
 
         subModulosNaPaginaAtual.forEach(m => {
-            if (normalizarUrlMoodle(m.url, window.location.href) === normalizarUrlMoodle(window.location.href, window.location.href) && encontrosNaPaginaAtual.length > 0) {
-                return;
-            }
-            const op = document.createElement('option');
-            op.value = m.url;
-            op.textContent = `📦 ${m.titulo}`;
-            selectModuloAlvo.appendChild(op);
+            adicionarOpcaoModulo(m.url, `📦 ${m.titulo}`);
+        });
+
+        categoriasContextoAtual.forEach(cat => {
+            adicionarOpcaoModulo(cat.url, `📦 ${cat.titulo}`);
         });
 
         if (selectModuloAlvo.options.length === 0) {
-            const opUnica = document.createElement('option');
-            opUnica.value = window.location.href;
-            opUnica.textContent = `📍 Página Atual: ${nomeModuloAtualCarregado}`;
-            selectModuloAlvo.appendChild(opUnica);
+            adicionarOpcaoModulo(window.location.href, `📍 Página Atual: ${nomeModuloAtualCarregado}`);
         }
 
         linhaSeletorModulo.appendChild(lblModulo);
@@ -2267,7 +2465,7 @@
             btnAuditarEncontroAberto.addEventListener('click', () => auditarUmEncontroEspecifico({
                 url: window.location.href,
                 titulo: obterTituloDocumentoMoodle(document),
-                modulo: extrairTrilhaBreadcrumb(document)[0] || 'Módulo Atual',
+                modulo: modSugeridoAtual || extrairTrilhaBreadcrumb(document).slice(-2, -1)[0] || 'Módulo Atual',
                 docLocal: document
             }));
             linhaExecucao.appendChild(btnAuditarEncontroAberto);
@@ -2299,6 +2497,11 @@
         titPlayerPreview.style.cssText = 'font-size:13px; color:#f8fafc;';
         const acoesPlayerPreview = document.createElement('div');
         acoesPlayerPreview.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        const linkAbrirVideoNovaAba = document.createElement('a');
+        linkAbrirVideoNovaAba.target = '_blank';
+        linkAbrirVideoNovaAba.rel = 'noopener noreferrer';
+        linkAbrirVideoNovaAba.textContent = '↗ Abrir em Nova Aba';
+        linkAbrirVideoNovaAba.style.cssText = 'display:none; background:#1d4ed8; color:#fff; border-radius:6px; padding:5px 10px; font-size:11.5px; font-weight:700; text-decoration:none;';
         const btnFecharPlayer = document.createElement('button');
         btnFecharPlayer.type = 'button';
         btnFecharPlayer.textContent = '✖ Fechar Player';
@@ -2309,6 +2512,7 @@
             containerIframePreview.replaceChildren();
             boxPlayerPreview.style.display = 'none';
         });
+        acoesPlayerPreview.appendChild(linkAbrirVideoNovaAba);
         acoesPlayerPreview.appendChild(btnFecharPlayer);
         topoPlayerPreview.appendChild(titPlayerPreview);
         topoPlayerPreview.appendChild(acoesPlayerPreview);
@@ -2320,6 +2524,8 @@
             containerIframePreview.replaceChildren();
             const urlVid = (videoObj && videoObj.url) ? videoObj.url : (reg ? reg.urlVideoPrincipal : '');
             if (!urlVid) return;
+            linkAbrirVideoNovaAba.href = urlVid;
+            linkAbrirVideoNovaAba.style.display = 'inline-block';
             const platTxt = (videoObj && videoObj.plataforma) ? videoObj.plataforma : (reg ? reg.plataformas : '');
             const blocoTxt = (videoObj && videoObj.bloco) ? ` [${videoObj.bloco}]` : '';
             titPlayerPreview.textContent = `🎬 Vídeo Sem Panda ${idxVideo + 1}${blocoTxt} (${platTxt}): [${reg.modulo}] ${reg.encontro}`;
@@ -2767,6 +2973,21 @@
                     return;
                 }
 
+                if (encontros.length === 0) {
+                    barraProgressoAud.style.width = '100%';
+                    if (/\/course\/view\.php\?[^#]*\bid=\d+/i.test(urlAlvo)) {
+                        await auditarUmEncontroEspecifico({
+                            url: urlAlvo,
+                            titulo: obterTituloDocumentoMoodle(ehMesmaUrl ? document : null) || nomeModulo,
+                            modulo: modSugeridoAtual || 'Módulo Atual',
+                            docLocal: ehMesmaUrl ? document : null
+                        });
+                        return;
+                    }
+                    txtProgressoAuditoria.textContent = `ℹ️ Nenhum encontro listado diretamente em "${nomeModulo}". Escolha outra opção no seletor acima (ex.: uma subcategoria de Módulo).`;
+                    return;
+                }
+
                 nomeModuloAtualCarregado = nomeModulo;
                 encontros.forEach(enc => {
                     inserirOuAtualizarRegistro(montarRegistroResultadoAuditoria({
@@ -3036,11 +3257,12 @@
     }
 
     function injetarBotoesAuditoriaNosEncontrosDaPagina() {
-        const nomeMod = obterNomeModuloDeDocCategoria(document) || obterTituloDocumentoMoodle(document) || 'Módulo Atual';
-        const boxes = document.querySelectorAll('.coursebox .coursename');
-        boxes.forEach(box => {
+        const { nomeModuloSugerido } = extrairCategoriasContextoDeDoc(document, window.location.href);
+        const nomeMod = nomeModuloSugerido || obterNomeModuloDeDocCategoria(document) || obterTituloDocumentoMoodle(document) || 'Módulo Atual';
+        const containers = document.querySelectorAll('.coursebox .coursename, .dashboard-card .course-info-container');
+        containers.forEach(box => {
             if (box.querySelector('.dema-btn-auditar-encontro')) return;
-            const link = box.querySelector('a[href*="/course/view.php?id="]');
+            const link = box.querySelector('a.coursename[href*="/course/view.php?id="], a[href*="/course/view.php?id="]');
             if (!link) return;
             const urlEnc = normalizarUrlMoodle(link.getAttribute('href'), window.location.href);
             const titEnc = limparTextoMoodle(link);
@@ -3052,7 +3274,7 @@
             btn.textContent = '🐼 Auditar Vídeos';
             btn.title = `Auditar todos os blocos em busca de vídeos fora do modelo Panda em "${titEnc}"`;
             btn.style.cssText = `
-                margin-left: 10px; background: #eff6ff; color: #001ae6;
+                margin-left: 8px; background: #eff6ff; color: #001ae6;
                 border: 1px solid #93c5fd; border-radius: 999px;
                 padding: 2px 9px; font-size: 11px; font-weight: 700;
                 cursor: pointer; vertical-align: middle;
@@ -3068,7 +3290,25 @@
             });
             box.appendChild(btn);
         });
+
+        if (!observerCardsAtivo && typeof MutationObserver !== 'undefined') {
+            const areaObsCards = document.querySelector('#region-main, [data-region="myoverview"]');
+            if (areaObsCards) {
+                observerCardsAtivo = true;
+                const obsCards = new MutationObserver(() => {
+                    if (timerReinjecaoCards) return;
+                    timerReinjecaoCards = setTimeout(() => {
+                        timerReinjecaoCards = null;
+                        injetarBotoesAuditoriaNosEncontrosDaPagina();
+                    }, 350);
+                });
+                obsCards.observe(areaObsCards, { childList: true, subtree: true });
+            }
+        }
     }
+
+    let observerCardsAtivo = false;
+    let timerReinjecaoCards = null;
 
     // =========================================================================
     // MOTOR & DASHBOARD — GRÁFICO DE ANÁLISE (ACESSOS AOS RECURSOS/ATIVIDADES)
