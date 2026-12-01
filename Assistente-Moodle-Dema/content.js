@@ -4000,14 +4000,14 @@
 
         // GRADE PRINCIPAL: COLUNA ESQUERDA (GRÁFICO DE ATIVIDADES) + COLUNA DIREITA (LISTA DE ALUNOS)
         const gridPrincipal = document.createElement('div');
-        gridPrincipal.style.cssText = 'display:grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.35fr); gap:12px; flex:1; min-height:360px;';
+        gridPrincipal.style.cssText = 'display:grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.35fr); gap:12px; flex:1; min-height:440px;';
 
         // PAINEL ESQUERDO: GRÁFICO DE BARRAS DAS ATIVIDADES
         const cardAtividades = document.createElement('div');
-        cardAtividades.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:320px;';
+        cardAtividades.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:400px;';
 
         const topoAtiv = document.createElement('div');
-        topoAtiv.style.cssText = 'padding:10px 12px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:6px;';
+        topoAtiv.style.cssText = 'padding:10px 12px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-shrink:0;';
         const titAtivCol = document.createElement('strong');
         titAtivCol.style.cssText = 'font-size:12.5px; color:#0f172a;';
         titAtivCol.textContent = '📊 Atividades do Encontro (clique para ver quem não fez)';
@@ -4016,15 +4016,15 @@
 
         const listaAtividadesEl = document.createElement('div');
         listaAtividadesEl.className = 'dema-dash-scroll';
-        listaAtividadesEl.style.cssText = 'flex:1; padding:10px; display:flex; flex-direction:column; gap:7px;';
+        listaAtividadesEl.style.cssText = 'flex:1; min-height:0; padding:10px; display:flex; flex-direction:column; gap:7px;';
         cardAtividades.appendChild(listaAtividadesEl);
 
         // PAINEL DIREITO: FOCO EM QUEM NÃO FEZ + ENVIO DIRETO DE E-MAIL (email.php)
         const cardAlunos = document.createElement('div');
-        cardAlunos.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:320px;';
+        cardAlunos.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:400px;';
 
         const topoAlunos = document.createElement('div');
-        topoAlunos.style.cssText = 'padding:10px 12px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; display:flex; flex-direction:column; gap:8px;';
+        topoAlunos.style.cssText = 'padding:10px 12px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; display:flex; flex-direction:column; gap:8px; flex-shrink:0;';
 
         const linhaCabAlunos = document.createElement('div');
         linhaCabAlunos.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
@@ -4113,7 +4113,7 @@
 
         // COMPOSITOR DE E-MAIL DIRETO (INTEGRAÇÃO NATIVA COM email.php DO GRÁFICO DE ANÁLISE)
         const boxEnviarEmailDash = document.createElement('div');
-        boxEnviarEmailDash.style.cssText = 'display:none; flex-direction:column; gap:7px; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:10px 12px;';
+        boxEnviarEmailDash.style.cssText = 'display:none; flex-direction:column; gap:6px; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:9px 11px; flex-shrink:0;';
 
         const topoEmailBox = document.createElement('div');
         topoEmailBox.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;';
@@ -4126,13 +4126,17 @@
         topoEmailBox.appendChild(infoDestEmail);
         topoEmailBox.appendChild(btnModeloMsgEmail);
 
+        const previewDestEmail = document.createElement('div');
+        previewDestEmail.className = 'dema-dash-scroll';
+        previewDestEmail.style.cssText = 'display:flex; flex-wrap:wrap; gap:4px; align-items:center; max-height:64px; background:#ffffff; border:1px solid #bfdbfe; border-radius:6px; padding:5px 7px; font-size:11px; color:#1e293b;';
+
         const inputAssuntoEmail = document.createElement('input');
         inputAssuntoEmail.type = 'text';
         inputAssuntoEmail.placeholder = 'Assunto do e-mail...';
         inputAssuntoEmail.style.cssText = 'width:100%; box-sizing:border-box; padding:6px 9px; border:1px solid #93c5fd; border-radius:6px; font-size:12px; font-weight:600; background:#fff;';
 
         const textareaMensagemEmail = document.createElement('textarea');
-        textareaMensagemEmail.rows = 4;
+        textareaMensagemEmail.rows = 3;
         textareaMensagemEmail.placeholder = 'Digite a mensagem que será enviada pelo Moodle para todos os alunos selecionados que NÃO fizeram a atividade...';
         textareaMensagemEmail.style.cssText = 'width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid #93c5fd; border-radius:6px; font-size:12px; font-family:inherit; resize:vertical; background:#fff;';
 
@@ -4166,10 +4170,10 @@
         rodapeEmailBox.appendChild(btnsEmailBox);
 
         boxEnviarEmailDash.appendChild(topoEmailBox);
+        boxEnviarEmailDash.appendChild(previewDestEmail);
         boxEnviarEmailDash.appendChild(inputAssuntoEmail);
         boxEnviarEmailDash.appendChild(textareaMensagemEmail);
         boxEnviarEmailDash.appendChild(rodapeEmailBox);
-        topoAlunos.appendChild(boxEnviarEmailDash);
 
         const badgeFeedbackDash = document.createElement('div');
         badgeFeedbackDash.style.cssText = 'display:none; font-size:11.5px; font-weight:700; color:#15803d;';
@@ -4177,10 +4181,16 @@
 
         cardAlunos.appendChild(topoAlunos);
 
+        const painelCorpoAlunos = document.createElement('div');
+        painelCorpoAlunos.className = 'dema-dash-scroll';
+        painelCorpoAlunos.style.cssText = 'flex:1; min-height:0; padding:10px 12px; display:flex; flex-direction:column; gap:10px;';
+
         const listaAlunosEl = document.createElement('div');
-        listaAlunosEl.className = 'dema-dash-scroll';
-        listaAlunosEl.style.cssText = 'flex:1; padding:10px 12px; display:flex; flex-direction:column; gap:6px;';
-        cardAlunos.appendChild(listaAlunosEl);
+        listaAlunosEl.style.cssText = 'display:flex; flex-direction:column; gap:6px; min-height:240px;';
+
+        painelCorpoAlunos.appendChild(boxEnviarEmailDash);
+        painelCorpoAlunos.appendChild(listaAlunosEl);
+        cardAlunos.appendChild(painelCorpoAlunos);
 
         gridPrincipal.appendChild(cardAtividades);
         gridPrincipal.appendChild(cardAlunos);
@@ -4534,10 +4544,32 @@
                 inputAssuntoEmail.value = `Curso: ${dadosAtuais.tituloCurso} — Atividade pendente: ${resumoSelecionado.ativ.nome}`;
             }
 
+            const alunosPreviewEmail = abaDetalheAtiva === 'MATRIZ_ALUNOS'
+                ? alunosComPendenciaMatriz.filter(al => al.userId)
+                : destinatariosNaoFez;
+
             if (abaDetalheAtiva === 'MATRIZ_ALUNOS') {
                 infoDestEmail.textContent = `📨 Destinatários: ${qtdDestEmail} aluno(s) com alguma atividade pendente (${rotuloTurno})`;
             } else if (resumoSelecionado) {
                 infoDestEmail.textContent = `📨 Destinatários: ${qtdDestEmail} aluno(s) selecionado(s) que NÃO fizeram "${resumoSelecionado.ativ.nome}" (${rotuloTurno})`;
+            }
+
+            previewDestEmail.replaceChildren();
+            if (alunosPreviewEmail.length > 0) {
+                const lblP = document.createElement('strong');
+                lblP.style.cssText = 'color:#1e40af; margin-right:2px;';
+                lblP.textContent = 'Para:';
+                previewDestEmail.appendChild(lblP);
+                alunosPreviewEmail.forEach(al => {
+                    const chipNome = document.createElement('span');
+                    chipNome.textContent = al.nome;
+                    chipNome.style.cssText = 'background:#dbeafe; color:#1e3a8a; border:1px solid #93c5fd; border-radius:999px; padding:1px 7px; font-size:10.5px; font-weight:700;';
+                    previewDestEmail.appendChild(chipNome);
+                });
+            } else if (qtdDestEmail > 0) {
+                previewDestEmail.textContent = `${qtdDestEmail} aluno(s) selecionado(s) pelo gráfico do Moodle.`;
+            } else {
+                previewDestEmail.textContent = 'Nenhum aluno selecionado para envio. Marque ao menos 1 aluno na lista abaixo.';
             }
 
             listaAlunosEl.replaceChildren();
@@ -4904,6 +4936,7 @@
             const aberto = boxEnviarEmailDash.style.display !== 'none';
             boxEnviarEmailDash.style.display = aberto ? 'none' : 'flex';
             if (!aberto) {
+                painelCorpoAlunos.scrollTop = 0;
                 textareaMensagemEmail.focus();
             }
         });
