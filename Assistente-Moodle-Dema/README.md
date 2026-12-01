@@ -183,9 +183,10 @@ Ao clicar no botão **`📊 Gráficos`** no painel flutuante (ou no ícone **`�
 2. **Consolidação por Tutor e Turno (sem precisar selecionar turma por turma)**:
    - Selecione o **Tutor** (com detecção automática de substituição de janela) e alterne entre **☀️ Manhã**, **🌇 Tarde** ou **📊 Ambos**.
    - Todas as turmas daquele tutor no turno escolhido são somadas automaticamente em uma visão única (com chips clicáveis caso queira isolar/ocultar uma turma específica).
-3. **Quem Fez vs. Quem Não Fez por Atividade**:
+3. **Foco em Quem NÃO Fez + Envio Direto de E-mail**:
    - Na coluna esquerda, clique em qualquer atividade (ex.: **Fórum de Abertura**, **Questionário**, **Tarefa**).
-   - Na coluna direita, veja imediatamente **todos os alunos do turno que NÃO fizeram** (com o código da turma ao lado de cada nome e link direto para o perfil), alterne para **✅ Fizeram** ou **📋 Geral por Aluno (Pendências)**, agrupe por turma e exporte via **`📋 Copiar Lista`** ou **`📊 Baixar CSV`**.
+   - Na coluna direita, veja imediatamente **todos os alunos do turno que NÃO fizeram** (com resumo de quantidade, porcentagem, turmas com pendência, checkbox individual e link para o perfil) ou alterne para **📋 Pendências por Aluno**.
+   - Clique em **`✉️ Mandar E-mail (N)`** para enviar e-mail diretamente pelo Moodle (`/blocks/analytics_graphs/email.php`) para todos os alunos selecionados que não fizeram a atividade (com assunto automático, botão de modelo de lembrete e opção de cópia para professores), ou exporte via **`📋 Copiar Lista`** / **`📊 Baixar CSV`**.
 
 ---
 

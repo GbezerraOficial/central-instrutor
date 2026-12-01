@@ -3299,7 +3299,10 @@
                     idx,
                     nome: nomeInit,
                     porGrupo: new Map(),
-                    global: { acessaram: [], naoAcessaram: [] }
+                    global: { acessaram: [], naoAcessaram: [], idsAcesso: [], idsSemAcesso: [] },
+                    emailOtherS: '',
+                    emailOtherA: '',
+                    emailAction: ''
                 });
             } else if (nomeFallback) {
                 const atual = mapaAtividades.get(idx);
@@ -3315,6 +3318,7 @@
         });
 
         let tituloCurso = '';
+        let emailActionPadrao = `${window.location.origin}/blocks/analytics_graphs/email.php?id=${encodeURIComponent(courseId)}`;
         const divNomesEls = Array.from(doc.querySelectorAll('div.div_nomes[id]'));
         divNomesEls.forEach(divEl => {
             const idAttr = (divEl.getAttribute('id') || '').trim();
@@ -3347,17 +3351,39 @@
 
             const ativ = garantirAtividade(idx, nomeAtivDialog);
 
-            // Lista de nomes de alunos dentro do <p> + userIds dentro de <input name="ids[]">
+            // Extrai metadados do formulário nativo de envio de e-mail (email.php?id=...)
+            const formEmail = divEl.querySelector('form[action*="email.php"]');
+            if (formEmail) {
+                const actAttr = (formEmail.getAttribute('action') || '').trim();
+                if (actAttr) {
+                    const urlRes = normalizarUrlMoodle(actAttr, `${window.location.origin}/blocks/analytics_graphs/`);
+                    if (urlRes) {
+                        ativ.emailAction = urlRes;
+                        emailActionPadrao = urlRes;
+                    }
+                }
+                const inpOther = formEmail.querySelector('input[name="other"]');
+                const valOther = inpOther ? String(inpOther.value || inpOther.getAttribute('value') || '').trim() : '';
+                if (valOther) {
+                    if (tipoAS === 'S' && !ativ.emailOtherS) ativ.emailOtherS = valOther;
+                    if (tipoAS === 'A' && !ativ.emailOtherA) ativ.emailOtherA = valOther;
+                }
+            }
+
+            // Lista de nomes de alunos dentro do <p> + userIds dentro de <input name="ids[]"> (suporta vírgula em 1 único input ou múltiplos inputs)
             const pEl = divEl.querySelector('p');
             const textoNomes = pEl ? (pEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
             const nomesArr = textoNomes
                 ? textoNomes.split(',').map(s => s.trim()).filter(Boolean)
                 : [];
-            const idsArr = Array.from(divEl.querySelectorAll('input[name="ids[]"]'))
-                .map(inp => String(inp.value || inp.getAttribute('value') || '').trim())
-                .filter(Boolean);
+            const idsArr = [];
+            Array.from(divEl.querySelectorAll('input[name="ids[]"], input[name="ids"]')).forEach(inp => {
+                const bruto = String(inp.value || inp.getAttribute('value') || '').trim();
+                if (!bruto) return;
+                bruto.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean).forEach(idNum => idsArr.push(idNum));
+            });
 
-            const paresOk = idsArr.length === nomesArr.length;
+            const paresOk = idsArr.length === nomesArr.length && idsArr.length > 0;
             const alunosLista = nomesArr.map((nomeAl, i) => ({
                 nome: nomeAl,
                 userId: paresOk ? idsArr[i] : ''
@@ -3365,14 +3391,24 @@
 
             if (groupVal !== null) {
                 if (!ativ.porGrupo.has(groupVal)) {
-                    ativ.porGrupo.set(groupVal, { acessaram: [], naoAcessaram: [] });
+                    ativ.porGrupo.set(groupVal, { acessaram: [], naoAcessaram: [], idsAcesso: [], idsSemAcesso: [] });
                 }
                 const bucket = ativ.porGrupo.get(groupVal);
-                if (tipoAS === 'A') bucket.acessaram = alunosLista;
-                else bucket.naoAcessaram = alunosLista;
+                if (tipoAS === 'A') {
+                    bucket.acessaram = alunosLista;
+                    bucket.idsAcesso = idsArr;
+                } else {
+                    bucket.naoAcessaram = alunosLista;
+                    bucket.idsSemAcesso = idsArr;
+                }
             } else {
-                if (tipoAS === 'A') ativ.global.acessaram = alunosLista;
-                else ativ.global.naoAcessaram = alunosLista;
+                if (tipoAS === 'A') {
+                    ativ.global.acessaram = alunosLista;
+                    ativ.global.idsAcesso = idsArr;
+                } else {
+                    ativ.global.naoAcessaram = alunosLista;
+                    ativ.global.idsSemAcesso = idsArr;
+                }
             }
         });
 
@@ -3382,11 +3418,50 @@
             courseId: Number(courseId),
             tituloCurso: tituloCurso || obterTituloDocumentoMoodle(document) || `Encontro #${courseId}`,
             urlGraph,
+            emailActionPadrao,
             grupos,
             mapaGrupos,
             atividades,
             carregadoEm: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         };
+    }
+
+    async function enviarEmailGraficoAnalise({ courseId, actionUrl, ids, other = '', subject, texto, ccteachers = true }) {
+        const idsUnicos = Array.from(new Set((ids || []).map(v => String(v || '').trim()).filter(Boolean)));
+        if (idsUnicos.length === 0) {
+            throw new Error('Nenhum destinatário válido (ID Moodle) encontrado para envio.');
+        }
+        const urlPost = actionUrl || `${window.location.origin}/blocks/analytics_graphs/email.php?id=${encodeURIComponent(courseId)}`;
+        const params = new URLSearchParams();
+        params.append('other', String(other || ''));
+        params.append('ids[]', idsUnicos.join(','));
+        params.append('subject', String(subject || '').trim());
+        params.append('texto', String(texto || '').trim());
+        if (ccteachers) {
+            params.append('ccteachers', 'on');
+        }
+
+        const res = await fetch(urlPost, {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+            },
+            body: params.toString()
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const urlFinal = res.url || '';
+        const respTexto = await res.text();
+        if (/\/login(\/|$|\?)/i.test(urlFinal) || /id="login"/i.test(respTexto)) {
+            throw new Error('Sessão expirada. Faça login novamente no Moodle.');
+        }
+        if (/class="[^"]*\b(errormessage|alert-danger)\b/i.test(respTexto)) {
+            throw new Error('O Moodle retornou um erro ao processar o envio de e-mail.');
+        }
+        return { ok: true, qtdEnviados: idsUnicos.length };
     }
 
     function resolverGruposDoTutorNoDashboard(tutorSelecionado, gruposCurso) {
@@ -3784,7 +3859,7 @@
         listaAtividadesEl.style.cssText = 'flex:1; padding:10px; display:flex; flex-direction:column; gap:7px;';
         cardAtividades.appendChild(listaAtividadesEl);
 
-        // PAINEL DIREITO: DETALHAMENTO DE ALUNOS (SEM ACESSO / ACESSO / MATRIZ)
+        // PAINEL DIREITO: FOCO EM QUEM NÃO FEZ + ENVIO DIRETO DE E-MAIL (email.php)
         const cardAlunos = document.createElement('div');
         cardAlunos.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:320px;';
 
@@ -3795,10 +3870,16 @@
         linhaCabAlunos.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
         const titAlunosCol = document.createElement('strong');
         titAlunosCol.style.cssText = 'font-size:13px; color:#0f172a;';
-        titAlunosCol.textContent = '👥 Alunos — Selecione uma atividade à esquerda';
+        titAlunosCol.textContent = '❌ Quem NÃO fez — Selecione uma atividade à esquerda';
 
         const acoesExportAlunos = document.createElement('div');
         acoesExportAlunos.style.cssText = 'display:flex; gap:5px; align-items:center; flex-wrap:wrap;';
+
+        const btnToggleEmailDash = document.createElement('button');
+        btnToggleEmailDash.type = 'button';
+        btnToggleEmailDash.textContent = '✉️ Mandar E-mail (0)';
+        btnToggleEmailDash.title = 'Abrir envio direto de e-mail do Gráfico de Análise para os alunos que NÃO fizeram esta atividade';
+        btnToggleEmailDash.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:700; cursor:pointer;';
 
         const btnCopiarListaAlunos = document.createElement('button');
         btnCopiarListaAlunos.type = 'button';
@@ -3810,6 +3891,7 @@
         btnBaixarCsvDash.textContent = '📊 Baixar CSV';
         btnBaixarCsvDash.style.cssText = 'background:#16a34a; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:700; cursor:pointer;';
 
+        acoesExportAlunos.appendChild(btnToggleEmailDash);
         acoesExportAlunos.appendChild(btnCopiarListaAlunos);
         acoesExportAlunos.appendChild(btnBaixarCsvDash);
         linhaCabAlunos.appendChild(titAlunosCol);
@@ -3824,13 +3906,10 @@
 
         const btnAbaSemAcesso = document.createElement('button');
         btnAbaSemAcesso.type = 'button';
-        const btnAbaComAcesso = document.createElement('button');
-        btnAbaComAcesso.type = 'button';
         const btnAbaMatriz = document.createElement('button');
         btnAbaMatriz.type = 'button';
 
         grupoAbasDetalhe.appendChild(btnAbaSemAcesso);
-        grupoAbasDetalhe.appendChild(btnAbaComAcesso);
         grupoAbasDetalhe.appendChild(btnAbaMatriz);
 
         const grupoBuscaAgrup = document.createElement('div');
@@ -3854,6 +3933,84 @@
         linhaAbasEBusca.appendChild(grupoBuscaAgrup);
         topoAlunos.appendChild(linhaAbasEBusca);
 
+        // FAIXA DE RESUMO DETALHADO DE QUEM NÃO FEZ + SELEÇÃO PARA E-MAIL
+        const barraResumoNaoFez = document.createElement('div');
+        barraResumoNaoFez.style.cssText = 'display:none; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; background:#fef2f2; border:1px solid #fecaca; border-radius:7px; padding:6px 10px; font-size:11.5px; color:#991b1b;';
+        const txtResumoNaoFez = document.createElement('span');
+        txtResumoNaoFez.style.cssText = 'font-weight:700;';
+        const lblSelecionarTodosEmail = document.createElement('label');
+        lblSelecionarTodosEmail.style.cssText = 'display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:700; color:#7f1d1d; cursor:pointer;';
+        const chkSelecionarTodosEmail = document.createElement('input');
+        chkSelecionarTodosEmail.type = 'checkbox';
+        chkSelecionarTodosEmail.checked = true;
+        const txtSelTodosEmail = document.createElement('span');
+        txtSelTodosEmail.textContent = 'Selecionar todos p/ e-mail';
+        lblSelecionarTodosEmail.appendChild(chkSelecionarTodosEmail);
+        lblSelecionarTodosEmail.appendChild(txtSelTodosEmail);
+        barraResumoNaoFez.appendChild(txtResumoNaoFez);
+        barraResumoNaoFez.appendChild(lblSelecionarTodosEmail);
+        topoAlunos.appendChild(barraResumoNaoFez);
+
+        // COMPOSITOR DE E-MAIL DIRETO (INTEGRAÇÃO NATIVA COM email.php DO GRÁFICO DE ANÁLISE)
+        const boxEnviarEmailDash = document.createElement('div');
+        boxEnviarEmailDash.style.cssText = 'display:none; flex-direction:column; gap:7px; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:10px 12px;';
+
+        const topoEmailBox = document.createElement('div');
+        topoEmailBox.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;';
+        const infoDestEmail = document.createElement('strong');
+        infoDestEmail.style.cssText = 'font-size:12px; color:#1e3a8a;';
+        const btnModeloMsgEmail = document.createElement('button');
+        btnModeloMsgEmail.type = 'button';
+        btnModeloMsgEmail.textContent = '📝 Preencher Modelo de Lembrete';
+        btnModeloMsgEmail.style.cssText = 'background:#ffffff; color:#1e40af; border:1px solid #93c5fd; border-radius:5px; padding:3px 8px; font-size:11px; font-weight:700; cursor:pointer;';
+        topoEmailBox.appendChild(infoDestEmail);
+        topoEmailBox.appendChild(btnModeloMsgEmail);
+
+        const inputAssuntoEmail = document.createElement('input');
+        inputAssuntoEmail.type = 'text';
+        inputAssuntoEmail.placeholder = 'Assunto do e-mail...';
+        inputAssuntoEmail.style.cssText = 'width:100%; box-sizing:border-box; padding:6px 9px; border:1px solid #93c5fd; border-radius:6px; font-size:12px; font-weight:600; background:#fff;';
+
+        const textareaMensagemEmail = document.createElement('textarea');
+        textareaMensagemEmail.rows = 4;
+        textareaMensagemEmail.placeholder = 'Digite a mensagem que será enviada pelo Moodle para todos os alunos selecionados que NÃO fizeram a atividade...';
+        textareaMensagemEmail.style.cssText = 'width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid #93c5fd; border-radius:6px; font-size:12px; font-family:inherit; resize:vertical; background:#fff;';
+
+        const rodapeEmailBox = document.createElement('div');
+        rodapeEmailBox.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
+
+        const lblCcProfessores = document.createElement('label');
+        lblCcProfessores.style.cssText = 'display:inline-flex; align-items:center; gap:5px; font-size:11.5px; color:#1e3a8a; font-weight:600; cursor:pointer;';
+        const chkCcProfessores = document.createElement('input');
+        chkCcProfessores.type = 'checkbox';
+        chkCcProfessores.checked = true;
+        lblCcProfessores.appendChild(chkCcProfessores);
+        lblCcProfessores.appendChild(document.createTextNode('Enviar cópia para outros professores deste curso'));
+
+        const btnsEmailBox = document.createElement('div');
+        btnsEmailBox.style.cssText = 'display:flex; gap:6px; align-items:center;';
+
+        const btnEnviarEmailAgora = document.createElement('button');
+        btnEnviarEmailAgora.type = 'button';
+        btnEnviarEmailAgora.textContent = '📨 Enviar E-mail Agora';
+        btnEnviarEmailAgora.style.cssText = 'background:#16a34a; color:#fff; border:none; border-radius:6px; padding:6px 13px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        const btnFecharEmailBox = document.createElement('button');
+        btnFecharEmailBox.type = 'button';
+        btnFecharEmailBox.textContent = '✖ Fechar';
+        btnFecharEmailBox.style.cssText = 'background:#cbd5e1; color:#334155; border:none; border-radius:6px; padding:6px 10px; font-size:11.5px; font-weight:700; cursor:pointer;';
+
+        btnsEmailBox.appendChild(btnEnviarEmailAgora);
+        btnsEmailBox.appendChild(btnFecharEmailBox);
+        rodapeEmailBox.appendChild(lblCcProfessores);
+        rodapeEmailBox.appendChild(btnsEmailBox);
+
+        boxEnviarEmailDash.appendChild(topoEmailBox);
+        boxEnviarEmailDash.appendChild(inputAssuntoEmail);
+        boxEnviarEmailDash.appendChild(textareaMensagemEmail);
+        boxEnviarEmailDash.appendChild(rodapeEmailBox);
+        topoAlunos.appendChild(boxEnviarEmailDash);
+
         const badgeFeedbackDash = document.createElement('div');
         badgeFeedbackDash.style.cssText = 'display:none; font-size:11.5px; font-weight:700; color:#15803d;';
         topoAlunos.appendChild(badgeFeedbackDash);
@@ -3868,6 +4025,10 @@
         gridPrincipal.appendChild(cardAtividades);
         gridPrincipal.appendChild(cardAlunos);
         corpoDash.appendChild(gridPrincipal);
+
+        let alunosDesmarcadosEmail = new Set();
+        let assuntoEditadoManualmente = false;
+        inputAssuntoEmail.addEventListener('input', () => { assuntoEditadoManualmente = true; });
 
         function mostrarFeedbackDash(msg, cor = '#15803d') {
             badgeFeedbackDash.textContent = msg;
@@ -3910,17 +4071,19 @@
         function consolidarAlunosDaAtividade(atividade, gruposAtivos) {
             const mapaAcessaram = new Map();
             const mapaNaoAcessaram = new Map();
+            const rawIdsSemAcessoFallback = new Set();
 
             const usarGlobalFallback = dadosAtuais && dadosAtuais.grupos.length === 0 && tutorAtivoDash === 'TODAS';
             if (usarGlobalFallback) {
                 (atividade.global.acessaram || []).forEach(al => {
                     const k = al.userId || al.nome.toUpperCase();
-                    if (!mapaAcessaram.has(k)) mapaAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: ['Geral'] });
+                    if (!mapaAcessaram.has(k)) mapaAcessaram.set(k, { chave: k, nome: al.nome, userId: al.userId, turmas: ['Geral'] });
                 });
                 (atividade.global.naoAcessaram || []).forEach(al => {
                     const k = al.userId || al.nome.toUpperCase();
-                    if (!mapaNaoAcessaram.has(k)) mapaNaoAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: ['Geral'] });
+                    if (!mapaNaoAcessaram.has(k)) mapaNaoAcessaram.set(k, { chave: k, nome: al.nome, userId: al.userId, turmas: ['Geral'] });
                 });
+                (atividade.global.idsSemAcesso || []).forEach(id => rawIdsSemAcessoFallback.add(id));
             } else {
                 gruposAtivos.forEach(g => {
                     const bucket = atividade.porGrupo.get(g.groupValue);
@@ -3928,7 +4091,7 @@
                     (bucket.acessaram || []).forEach(al => {
                         const k = al.userId || al.nome.toUpperCase();
                         if (!mapaAcessaram.has(k)) {
-                            mapaAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: [g.nomeTurma] });
+                            mapaAcessaram.set(k, { chave: k, nome: al.nome, userId: al.userId, turmas: [g.nomeTurma] });
                         } else if (!mapaAcessaram.get(k).turmas.includes(g.nomeTurma)) {
                             mapaAcessaram.get(k).turmas.push(g.nomeTurma);
                         }
@@ -3936,22 +4099,29 @@
                     (bucket.naoAcessaram || []).forEach(al => {
                         const k = al.userId || al.nome.toUpperCase();
                         if (!mapaNaoAcessaram.has(k)) {
-                            mapaNaoAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: [g.nomeTurma] });
+                            mapaNaoAcessaram.set(k, { chave: k, nome: al.nome, userId: al.userId, turmas: [g.nomeTurma] });
                         } else if (!mapaNaoAcessaram.get(k).turmas.includes(g.nomeTurma)) {
                             mapaNaoAcessaram.get(k).turmas.push(g.nomeTurma);
                         }
                     });
+                    (bucket.idsSemAcesso || []).forEach(id => rawIdsSemAcessoFallback.add(id));
                 });
             }
 
             // Se o mesmo aluno estiver em duas turmas e já fez em uma delas, não duplica em "Não fizeram"
-            mapaAcessaram.forEach((_, k) => {
+            mapaAcessaram.forEach((al, k) => {
                 if (mapaNaoAcessaram.has(k)) mapaNaoAcessaram.delete(k);
+                if (al.userId) rawIdsSemAcessoFallback.delete(al.userId);
             });
 
             const acessaram = Array.from(mapaAcessaram.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
             const naoAcessaram = Array.from(mapaNaoAcessaram.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-            return { acessaram, naoAcessaram, total: acessaram.length + naoAcessaram.length };
+            return {
+                acessaram,
+                naoAcessaram,
+                rawIdsSemAcessoFallback: Array.from(rawIdsSemAcessoFallback),
+                total: acessaram.length + naoAcessaram.length
+            };
         }
 
         function construirMatrizAlunos(atividades, gruposAtivos) {
@@ -4125,6 +4295,8 @@
                     `;
                     card.addEventListener('click', () => {
                         atividadeSelecionadaIdx = item.ativ.idx;
+                        alunosDesmarcadosEmail.clear();
+                        assuntoEditadoManualmente = false;
                         if (abaDetalheAtiva === 'MATRIZ_ALUNOS') abaDetalheAtiva = 'SEM_ACESSO';
                         renderizarDashboardCompleto();
                     });
@@ -4173,39 +4345,63 @@
                 });
             }
 
-            // Renderiza Coluna Direita (Alunos que Não Fizeram / Fizeram / Matriz Geral)
+            // Renderiza Coluna Direita — Foco total em QUEM NÃO FEZ + Envio Direto de E-mail
             const qtdSem = resumoSelecionado ? resumoSelecionado.naoAcessaram.length : 0;
-            const qtdCom = resumoSelecionado ? resumoSelecionado.acessaram.length : 0;
+            const alunosComPendenciaMatriz = matrizGeral.filter(a => a.pendentes.length > 0);
             estilizarBotaoSegmentado(btnAbaSemAcesso, abaDetalheAtiva === 'SEM_ACESSO', '#dc2626');
-            btnAbaSemAcesso.textContent = `❌ Não Fizeram (${qtdSem})`;
-            estilizarBotaoSegmentado(btnAbaComAcesso, abaDetalheAtiva === 'ACESSO', '#16a34a');
-            btnAbaComAcesso.textContent = `✅ Fizeram (${qtdCom})`;
+            btnAbaSemAcesso.textContent = `❌ Quem NÃO Fez (${qtdSem})`;
             estilizarBotaoSegmentado(btnAbaMatriz, abaDetalheAtiva === 'MATRIZ_ALUNOS', '#001ae6');
-            btnAbaMatriz.textContent = `📋 Geral por Aluno (${matrizGeral.length})`;
+            btnAbaMatriz.textContent = `📋 Pendências por Aluno (${alunosComPendenciaMatriz.length})`;
 
             btnAlternarAgrup.style.display = abaDetalheAtiva === 'MATRIZ_ALUNOS' ? 'none' : 'inline-block';
             btnAlternarAgrup.textContent = modoAgrupamentoLista === 'LISTA' ? '🏫 Agrupar por Turma' : '📋 Lista Corrida';
+
+            // Calcula destinatários selecionados para envio de e-mail
+            const destinatariosNaoFez = resumoSelecionado
+                ? resumoSelecionado.naoAcessaram.filter(al => !alunosDesmarcadosEmail.has(al.chave))
+                : [];
+            const idsEmailSelecionados = destinatariosNaoFez.map(al => al.userId).filter(Boolean);
+            const qtdDestEmail = abaDetalheAtiva === 'MATRIZ_ALUNOS'
+                ? alunosComPendenciaMatriz.filter(al => al.userId).length
+                : (idsEmailSelecionados.length > 0 ? idsEmailSelecionados.length : (alunosDesmarcadosEmail.size === 0 && resumoSelecionado ? resumoSelecionado.rawIdsSemAcessoFallback.length : 0));
+
+            btnToggleEmailDash.textContent = `✉️ Mandar E-mail (${qtdDestEmail})`;
+            btnToggleEmailDash.disabled = qtdDestEmail === 0;
+            btnToggleEmailDash.style.opacity = qtdDestEmail === 0 ? '0.55' : '1';
+            btnToggleEmailDash.style.cursor = qtdDestEmail === 0 ? 'not-allowed' : 'pointer';
+
+            if (resumoSelecionado && !assuntoEditadoManualmente) {
+                inputAssuntoEmail.value = `Curso: ${dadosAtuais.tituloCurso} — Atividade pendente: ${resumoSelecionado.ativ.nome}`;
+            }
+
+            if (abaDetalheAtiva === 'MATRIZ_ALUNOS') {
+                infoDestEmail.textContent = `📨 Destinatários: ${qtdDestEmail} aluno(s) com alguma atividade pendente (${rotuloTurno})`;
+            } else if (resumoSelecionado) {
+                infoDestEmail.textContent = `📨 Destinatários: ${qtdDestEmail} aluno(s) selecionado(s) que NÃO fizeram "${resumoSelecionado.ativ.nome}" (${rotuloTurno})`;
+            }
 
             listaAlunosEl.replaceChildren();
             const termo = termoBuscaAluno.trim().toLowerCase();
 
             if (abaDetalheAtiva === 'MATRIZ_ALUNOS') {
-                titAlunosCol.textContent = `📋 Visão Geral de Pendências por Aluno (${rotuloTurno})`;
-                const filtradosM = matrizGeral.filter(r => {
+                barraResumoNaoFez.style.display = 'none';
+                titAlunosCol.textContent = `📋 Alunos com Atividades Pendentes (${rotuloTurno})`;
+                const filtradosM = alunosComPendenciaMatriz.filter(r => {
                     if (!termo) return true;
                     return `${r.nome} ${r.turmas.join(' ')} ${r.pendentes.join(' ')}`.toLowerCase().includes(termo);
                 });
                 if (filtradosM.length === 0) {
                     const vz = document.createElement('div');
-                    vz.style.cssText = 'padding:24px; text-align:center; color:#64748b; font-size:12.5px;';
-                    vz.textContent = 'Nenhum aluno encontrado para o filtro selecionado.';
+                    vz.style.cssText = 'padding:24px; text-align:center; color:#15803d; font-size:12.5px; font-weight:700;';
+                    vz.textContent = alunosComPendenciaMatriz.length === 0
+                        ? '🎉 Nenhum aluno com atividade pendente neste filtro!'
+                        : 'Nenhum aluno encontrado para a busca digitada.';
                     listaAlunosEl.appendChild(vz);
                     return;
                 }
                 filtradosM.forEach((al, idxA) => {
                     const row = document.createElement('div');
-                    const temPend = al.pendentes.length > 0;
-                    row.style.cssText = `padding:8px 10px; border-radius:8px; border:1px solid ${temPend ? '#fecaca' : '#bbf7d0'}; background:${temPend ? '#fffbfb' : '#f0fdf4'}; display:flex; flex-direction:column; gap:4px;`;
+                    row.style.cssText = 'padding:8px 10px; border-radius:8px; border:1px solid #fecaca; background:#fffbfb; display:flex; flex-direction:column; gap:4px;';
 
                     const topR = document.createElement('div');
                     topR.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;';
@@ -4222,7 +4418,7 @@
                         aProf.href = `${window.location.origin}/user/view.php?id=${encodeURIComponent(al.userId)}&course=${encodeURIComponent(dadosAtuais.courseId)}`;
                         aProf.target = '_blank';
                         aProf.rel = 'noopener noreferrer';
-                        aProf.textContent = al.nome;
+                        aProf.textContent = `${al.nome} ↗`;
                         aProf.style.cssText = 'font-size:12px; font-weight:700; color:#0f172a; text-decoration:none;';
                         nomeBox.appendChild(aProf);
                     } else {
@@ -4240,64 +4436,85 @@
                     });
 
                     const contSp = document.createElement('span');
-                    contSp.textContent = temPend
-                        ? `❌ Faltam ${al.pendentes.length} de ${al.feitas.length + al.pendentes.length}`
-                        : `✅ Concluiu todas (${al.feitas.length})`;
-                    contSp.style.cssText = `font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:${temPend ? '#fee2e2' : '#dcfce7'}; color:${temPend ? '#b91c1c' : '#166534'};`;
+                    contSp.textContent = `❌ Faltam ${al.pendentes.length} de ${al.feitas.length + al.pendentes.length}`;
+                    contSp.style.cssText = 'font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:#fee2e2; color:#b91c1c;';
 
                     topR.appendChild(nomeBox);
                     topR.appendChild(contSp);
                     row.appendChild(topR);
 
-                    if (temPend) {
-                        const pendTxt = document.createElement('div');
-                        pendTxt.style.cssText = 'font-size:11px; color:#991b1b; line-height:1.35;';
-                        pendTxt.textContent = `Falta fazer: ${al.pendentes.join(' • ')}`;
-                        row.appendChild(pendTxt);
-                    }
+                    const pendTxt = document.createElement('div');
+                    pendTxt.style.cssText = 'font-size:11px; color:#991b1b; line-height:1.35;';
+                    pendTxt.textContent = `Não fez: ${al.pendentes.join(' • ')}`;
+                    row.appendChild(pendTxt);
                     listaAlunosEl.appendChild(row);
                 });
                 return;
             }
 
             if (!resumoSelecionado) {
-                titAlunosCol.textContent = '👥 Selecione uma atividade à esquerda';
+                barraResumoNaoFez.style.display = 'none';
+                titAlunosCol.textContent = '❌ Selecione uma atividade à esquerda';
                 return;
             }
 
-            const ehSemAcesso = abaDetalheAtiva === 'SEM_ACESSO';
-            const listaBase = ehSemAcesso ? resumoSelecionado.naoAcessaram : resumoSelecionado.acessaram;
-            titAlunosCol.textContent = `${ehSemAcesso ? '❌ Não fizeram' : '✅ Fizeram'}: ${resumoSelecionado.ativ.nome} (${rotuloTurno})`;
+            const listaBase = resumoSelecionado.naoAcessaram;
+            titAlunosCol.textContent = `❌ Quem NÃO fez: ${resumoSelecionado.ativ.nome} (${rotuloTurno})`;
+
+            if (listaBase.length > 0) {
+                const pctNao = resumoSelecionado.total > 0 ? Math.round((listaBase.length / resumoSelecionado.total) * 100) : 0;
+                const turmasComPend = new Set();
+                listaBase.forEach(al => al.turmas.forEach(t => turmasComPend.add(t)));
+                barraResumoNaoFez.style.display = 'flex';
+                txtResumoNaoFez.textContent = `❌ ${listaBase.length} de ${resumoSelecionado.total} alunos (${pctNao}%) NÃO fizeram • em ${turmasComPend.size} turma(s)`;
+                chkSelecionarTodosEmail.checked = alunosDesmarcadosEmail.size === 0;
+                txtSelTodosEmail.textContent = `Selecionar todos (${destinatariosNaoFez.length}/${listaBase.length})`;
+            } else {
+                barraResumoNaoFez.style.display = 'none';
+            }
 
             const filtrados = listaBase.filter(al => {
                 if (!termo) return true;
-                return `${al.nome} ${al.turmas.join(' ')}`.toLowerCase().includes(termo);
+                return `${al.nome} ${al.turmas.join(' ')} ${al.userId || ''}`.toLowerCase().includes(termo);
             });
 
             if (filtrados.length === 0) {
                 const vz = document.createElement('div');
-                vz.style.cssText = 'padding:26px; text-align:center; color:#64748b; font-size:12.5px; font-weight:600;';
+                vz.style.cssText = 'padding:26px; text-align:center; color:#15803d; font-size:12.5px; font-weight:700;';
                 vz.textContent = listaBase.length === 0
-                    ? (ehSemAcesso
-                        ? '🎉 Todos os alunos das turmas filtradas já fizeram esta atividade!'
-                        : 'Nenhum aluno das turmas filtradas acessou esta atividade ainda.')
+                    ? '🎉 Todos os alunos das turmas filtradas já fizeram esta atividade!'
                     : 'Nenhum aluno corresponde à busca digitada.';
                 listaAlunosEl.appendChild(vz);
                 return;
             }
 
-            function criarLinhaAluno(al, numero) {
+            function criarLinhaAlunoNaoFez(al, numero) {
+                const marcado = !alunosDesmarcadosEmail.has(al.chave);
                 const row = document.createElement('div');
                 row.style.cssText = `
                     display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
                     padding:7px 10px; border-radius:7px;
-                    border:1px solid ${ehSemAcesso ? '#fecaca' : '#bbf7d0'};
-                    background:${ehSemAcesso ? '#fffbfb' : '#f0fdf4'};
+                    border:1px solid ${marcado ? '#fecaca' : '#e2e8f0'};
+                    background:${marcado ? '#fffbfb' : '#f8fafc'};
+                    opacity:${marcado ? '1' : '0.68'};
                 `;
                 const esq = document.createElement('div');
                 esq.style.cssText = 'display:flex; align-items:center; gap:7px; min-width:0;';
+
+                const chkAl = document.createElement('input');
+                chkAl.type = 'checkbox';
+                chkAl.checked = marcado;
+                chkAl.title = 'Incluir aluno no envio de e-mail';
+                chkAl.style.cssText = 'cursor:pointer; accent-color:#001ae6;';
+                chkAl.addEventListener('change', () => {
+                    if (chkAl.checked) alunosDesmarcadosEmail.delete(al.chave);
+                    else alunosDesmarcadosEmail.add(al.chave);
+                    renderizarDashboardCompleto();
+                });
+                esq.appendChild(chkAl);
+
                 const idxSp = document.createElement('span');
-                idxSp.style.cssText = 'font-size:11px; font-weight:800; color:#64748b; min-width:22px;';
+                idxSp.style.cssText = 'font-size:11px; font-weight:800; color:#64748b; min-width:20px;';
                 idxSp.textContent = `${numero}.`;
                 esq.appendChild(idxSp);
 
@@ -4307,7 +4524,7 @@
                     aProf.target = '_blank';
                     aProf.rel = 'noopener noreferrer';
                     aProf.textContent = `${al.nome} ↗`;
-                    aProf.title = 'Abrir perfil do aluno no Moodle';
+                    aProf.title = `Abrir perfil no Moodle (ID: ${al.userId})`;
                     aProf.style.cssText = 'font-size:12px; font-weight:700; color:#0f172a; text-decoration:none;';
                     esq.appendChild(aProf);
                 } else {
@@ -4318,13 +4535,18 @@
                 }
 
                 const dir = document.createElement('div');
-                dir.style.cssText = 'display:flex; gap:4px; flex-wrap:wrap;';
+                dir.style.cssText = 'display:flex; gap:4px; align-items:center; flex-wrap:wrap;';
                 al.turmas.forEach(t => {
                     const tag = document.createElement('span');
                     tag.textContent = t;
                     tag.style.cssText = `font-size:10.5px; font-family:monospace; font-weight:700; padding:2px 7px; border-radius:5px; background:${REGEX_MANHA.test(t) ? '#dbeafe' : (REGEX_TARDE.test(t) ? '#ffedd5' : '#e2e8f0')}; color:${REGEX_MANHA.test(t) ? '#1e40af' : (REGEX_TARDE.test(t) ? '#c2410c' : '#334155')};`;
                     dir.appendChild(tag);
                 });
+
+                const tagStatus = document.createElement('span');
+                tagStatus.textContent = '❌ Não fez';
+                tagStatus.style.cssText = 'font-size:10px; font-weight:800; padding:2px 6px; border-radius:5px; background:#fee2e2; color:#b91c1c;';
+                dir.appendChild(tagStatus);
 
                 row.appendChild(esq);
                 row.appendChild(dir);
@@ -4345,15 +4567,15 @@
                         const secT = document.createElement('div');
                         secT.style.cssText = 'display:flex; flex-direction:column; gap:4px; margin-bottom:6px;';
                         const cabT = document.createElement('div');
-                        cabT.style.cssText = 'font-size:11.5px; font-weight:800; font-family:monospace; color:#1e3a8a; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:4px 9px; display:flex; justify-content:space-between;';
-                        cabT.textContent = `🏫 ${turmaCod} (${alunosT.length} aluno${alunosT.length > 1 ? 's' : ''})`;
+                        cabT.style.cssText = 'font-size:11.5px; font-weight:800; font-family:monospace; color:#991b1b; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:4px 9px; display:flex; justify-content:space-between;';
+                        cabT.textContent = `🏫 ${turmaCod} — ${alunosT.length} aluno${alunosT.length > 1 ? 's' : ''} NÃO fizeram`;
                         secT.appendChild(cabT);
-                        alunosT.forEach((al, idxAl) => secT.appendChild(criarLinhaAluno(al, idxAl + 1)));
+                        alunosT.forEach((al, idxAl) => secT.appendChild(criarLinhaAlunoNaoFez(al, idxAl + 1)));
                         listaAlunosEl.appendChild(secT);
                     });
             } else {
                 filtrados.forEach((al, idxAl) => {
-                    listaAlunosEl.appendChild(criarLinhaAluno(al, idxAl + 1));
+                    listaAlunosEl.appendChild(criarLinhaAlunoNaoFez(al, idxAl + 1));
                 });
             }
         }
@@ -4420,6 +4642,8 @@
                 }, sinal);
 
                 turmasDesmarcadasManualmente.clear();
+                alunosDesmarcadosEmail.clear();
+                assuntoEditadoManualmente = false;
                 atividadeSelecionadaIdx = null;
                 subDash.textContent = `📚 ${dadosAtuais.tituloCurso} • ${dadosAtuais.grupos.length} turma(s) no encontro • Atualizado às ${dadosAtuais.carregadoEm}`;
                 linkGraficoOriginal.href = dadosAtuais.urlGraph;
@@ -4458,34 +4682,35 @@
         selectTutorDash.addEventListener('change', () => {
             tutorAtivoDash = selectTutorDash.value;
             turmasDesmarcadasManualmente.clear();
+            alunosDesmarcadosEmail.clear();
             renderizarDashboardCompleto();
         });
         btnTurnoM.addEventListener('click', () => {
             turnoAtivoDash = 'M';
             turmasDesmarcadasManualmente.clear();
+            alunosDesmarcadosEmail.clear();
             renderizarDashboardCompleto();
         });
         btnTurnoV.addEventListener('click', () => {
             turnoAtivoDash = 'V';
             turmasDesmarcadasManualmente.clear();
+            alunosDesmarcadosEmail.clear();
             renderizarDashboardCompleto();
         });
         btnTurnoAmbos.addEventListener('click', () => {
             turnoAtivoDash = 'TODOS';
             turmasDesmarcadasManualmente.clear();
+            alunosDesmarcadosEmail.clear();
             renderizarDashboardCompleto();
         });
         selectDiaDash.addEventListener('change', () => {
             diaFiltroDash = selectDiaDash.value;
             turmasDesmarcadasManualmente.clear();
+            alunosDesmarcadosEmail.clear();
             renderizarDashboardCompleto();
         });
         btnAbaSemAcesso.addEventListener('click', () => {
             abaDetalheAtiva = 'SEM_ACESSO';
-            renderizarDashboardCompleto();
-        });
-        btnAbaComAcesso.addEventListener('click', () => {
-            abaDetalheAtiva = 'ACESSO';
             renderizarDashboardCompleto();
         });
         btnAbaMatriz.addEventListener('click', () => {
@@ -4499,6 +4724,121 @@
         inputBuscaAlunoDash.addEventListener('input', () => {
             termoBuscaAluno = inputBuscaAlunoDash.value || '';
             renderizarDashboardCompleto();
+        });
+
+        chkSelecionarTodosEmail.addEventListener('change', () => {
+            if (!dadosAtuais) return;
+            const ctx = obterGruposFiltradosDash();
+            const ativObj = dadosAtuais.atividades.find(a => a.idx === atividadeSelecionadaIdx);
+            if (!ativObj) return;
+            const cons = consolidarAlunosDaAtividade(ativObj, ctx.gruposAtivos);
+            if (chkSelecionarTodosEmail.checked) {
+                alunosDesmarcadosEmail.clear();
+            } else {
+                cons.naoAcessaram.forEach(al => alunosDesmarcadosEmail.add(al.chave));
+            }
+            renderizarDashboardCompleto();
+        });
+
+        btnToggleEmailDash.addEventListener('click', () => {
+            const aberto = boxEnviarEmailDash.style.display !== 'none';
+            boxEnviarEmailDash.style.display = aberto ? 'none' : 'flex';
+            if (!aberto) {
+                textareaMensagemEmail.focus();
+            }
+        });
+
+        btnFecharEmailBox.addEventListener('click', () => {
+            boxEnviarEmailDash.style.display = 'none';
+        });
+
+        btnModeloMsgEmail.addEventListener('click', () => {
+            if (!dadosAtuais) return;
+            const ativObj = dadosAtuais.atividades.find(a => a.idx === atividadeSelecionadaIdx);
+            const nomeAtivTxt = ativObj ? ativObj.nome : 'atividades pendentes do encontro';
+            if (!inputAssuntoEmail.value.trim()) {
+                inputAssuntoEmail.value = `Curso: ${dadosAtuais.tituloCurso} — Atividade pendente: ${nomeAtivTxt}`;
+            }
+            textareaMensagemEmail.value = abaDetalheAtiva === 'MATRIZ_ALUNOS'
+                ? `Olá!\n\nNotamos que você ainda possui atividades pendentes no encontro "${dadosAtuais.tituloCurso}".\n\nPor favor, acesse a plataforma Demà Digital e conclua suas atividades o quanto antes. Qualquer dúvida, estamos à disposição!`
+                : `Olá!\n\nNotamos que você ainda não realizou a atividade "${nomeAtivTxt}" no encontro "${dadosAtuais.tituloCurso}".\n\nPor favor, acesse a plataforma Demà Digital para concluí-la. Caso precise de apoio, conte com a tutoria!`;
+            textareaMensagemEmail.focus();
+        });
+
+        btnEnviarEmailAgora.addEventListener('click', async () => {
+            if (!dadosAtuais) return;
+            const assunto = (inputAssuntoEmail.value || '').trim();
+            const mensagem = (textareaMensagemEmail.value || '').trim();
+            if (!assunto) {
+                mostrarFeedbackDash('⚠️ Preencha o assunto do e-mail antes de enviar.', '#d97706');
+                inputAssuntoEmail.focus();
+                return;
+            }
+            if (!mensagem) {
+                mostrarFeedbackDash('⚠️ Digite a mensagem do e-mail antes de enviar.', '#d97706');
+                textareaMensagemEmail.focus();
+                return;
+            }
+
+            const ctx = obterGruposFiltradosDash();
+            const rotTurno = turnoAtivoDash === 'M' ? 'Manhã' : (turnoAtivoDash === 'V' ? 'Tarde' : 'Manhã + Tarde');
+            let idsDestino = [];
+            let otherVal = '';
+            let actionUrl = dadosAtuais.emailActionPadrao;
+            let rotuloAlvo = '';
+
+            if (abaDetalheAtiva === 'MATRIZ_ALUNOS') {
+                const pendMatriz = construirMatrizAlunos(dadosAtuais.atividades, ctx.gruposAtivos).filter(a => a.pendentes.length > 0);
+                idsDestino = pendMatriz.map(a => a.userId).filter(Boolean);
+                const primeiraAtiv = dadosAtuais.atividades.find(a => a.emailOtherS);
+                otherVal = primeiraAtiv ? primeiraAtiv.emailOtherS : '';
+                rotuloAlvo = `${idsDestino.length} aluno(s) com atividades pendentes (${rotTurno})`;
+            } else {
+                const ativObj = dadosAtuais.atividades.find(a => a.idx === atividadeSelecionadaIdx);
+                if (!ativObj) return;
+                const cons = consolidarAlunosDaAtividade(ativObj, ctx.gruposAtivos);
+                const selecionados = cons.naoAcessaram.filter(al => !alunosDesmarcadosEmail.has(al.chave));
+                idsDestino = selecionados.map(al => al.userId).filter(Boolean);
+                if (idsDestino.length === 0 && alunosDesmarcadosEmail.size === 0 && cons.rawIdsSemAcessoFallback.length > 0) {
+                    idsDestino = cons.rawIdsSemAcessoFallback.slice();
+                }
+                otherVal = ativObj.emailOtherS || ativObj.emailOtherA || '';
+                if (ativObj.emailAction) actionUrl = ativObj.emailAction;
+                rotuloAlvo = `${idsDestino.length} aluno(s) que NÃO fizeram "${ativObj.nome}" (${rotTurno})`;
+            }
+
+            const idsUnicos = Array.from(new Set(idsDestino));
+            if (idsUnicos.length === 0) {
+                mostrarFeedbackDash('⚠️ Nenhum aluno selecionado com ID válido para envio de e-mail.', '#d97706');
+                return;
+            }
+
+            const confirmou = confirm(`Deseja enviar este e-mail pelo Moodle para ${rotuloAlvo}?\n\nAssunto: ${assunto}`);
+            if (!confirmou) return;
+
+            btnEnviarEmailAgora.disabled = true;
+            btnEnviarEmailAgora.textContent = '⏳ Enviando...';
+            mostrarFeedbackDash(`⏳ Enviando e-mail pelo Moodle para ${idsUnicos.length} aluno(s)...`, '#1e3a8a');
+
+            try {
+                const resEmail = await enviarEmailGraficoAnalise({
+                    courseId: dadosAtuais.courseId,
+                    actionUrl,
+                    ids: idsUnicos,
+                    other: otherVal,
+                    subject: assunto,
+                    texto: mensagem,
+                    ccteachers: chkCcProfessores.checked
+                });
+                mostrarFeedbackDash(`✅ E-mail enviado com sucesso pelo Moodle para ${resEmail.qtdEnviados} aluno(s)!`, '#15803d');
+                textareaMensagemEmail.value = '';
+                boxEnviarEmailDash.style.display = 'none';
+            } catch (err) {
+                mostrarFeedbackDash(`❌ Falha ao enviar e-mail: ${err.message || err}`, '#dc2626');
+            } finally {
+                btnEnviarEmailAgora.disabled = false;
+                btnEnviarEmailAgora.textContent = '📨 Enviar E-mail Agora';
+            }
         });
 
         btnCopiarListaAlunos.addEventListener('click', async () => {
@@ -4523,13 +4863,12 @@
                 const ativObj = dadosAtuais.atividades.find(a => a.idx === atividadeSelecionadaIdx);
                 if (!ativObj) return;
                 const cons = consolidarAlunosDaAtividade(ativObj, ctx.gruposAtivos);
-                const ehSem = abaDetalheAtiva === 'SEM_ACESSO';
-                const lista = ehSem ? cons.naoAcessaram : cons.acessaram;
+                const lista = cons.naoAcessaram;
                 if (lista.length === 0) {
-                    mostrarFeedbackDash('ℹ️ Nenhum aluno nesta lista para copiar!', '#0369a1');
+                    mostrarFeedbackDash('ℹ️ Nenhum aluno sem acesso nesta atividade!', '#0369a1');
                     return;
                 }
-                linhas.push(`📋 ${ehSem ? 'NÃO FIZERAM / SEM ACESSO' : 'FIZERAM / ACESSARAM'} — ${ativObj.nome}`);
+                linhas.push(`📋 NÃO FIZERAM / SEM ACESSO — ${ativObj.nome}`);
                 linhas.push(`Encontro: ${dadosAtuais.tituloCurso}`);
                 linhas.push(`Tutor: ${tutorAtivoDash} | Turno: ${rotTurno} | Turmas: ${ctx.gruposAtivos.length} | Alunos: ${lista.length}`);
                 linhas.push('------------------------------------------------------------');
@@ -4561,38 +4900,22 @@
 
             ativAlvos.forEach(ativ => {
                 const cons = consolidarAlunosDaAtividade(ativ, ctx.gruposAtivos);
-                if (abaDetalheAtiva !== 'ACESSO') {
-                    cons.naoAcessaram.forEach(al => {
-                        rowsCsv.push([
-                            escCsv(dadosAtuais.tituloCurso),
-                            escCsv(tutorAtivoDash),
-                            escCsv(rotTurno),
-                            escCsv(al.turmas.join(' | ')),
-                            escCsv(ativ.nome),
-                            escCsv('NAO FEZ / SEM ACESSO'),
-                            escCsv(al.nome),
-                            escCsv(al.userId || '')
-                        ].join(';'));
-                    });
-                }
-                if (abaDetalheAtiva !== 'SEM_ACESSO') {
-                    cons.acessaram.forEach(al => {
-                        rowsCsv.push([
-                            escCsv(dadosAtuais.tituloCurso),
-                            escCsv(tutorAtivoDash),
-                            escCsv(rotTurno),
-                            escCsv(al.turmas.join(' | ')),
-                            escCsv(ativ.nome),
-                            escCsv('FEZ / ACESSOU'),
-                            escCsv(al.nome),
-                            escCsv(al.userId || '')
-                        ].join(';'));
-                    });
-                }
+                cons.naoAcessaram.forEach(al => {
+                    rowsCsv.push([
+                        escCsv(dadosAtuais.tituloCurso),
+                        escCsv(tutorAtivoDash),
+                        escCsv(rotTurno),
+                        escCsv(al.turmas.join(' | ')),
+                        escCsv(ativ.nome),
+                        escCsv('NAO FEZ / SEM ACESSO'),
+                        escCsv(al.nome),
+                        escCsv(al.userId || '')
+                    ].join(';'));
+                });
             });
 
             if (rowsCsv.length === 0) {
-                mostrarFeedbackDash('⚠️ Nenhum dado filtrado para exportar.', '#d97706');
+                mostrarFeedbackDash('⚠️ Nenhum aluno sem acesso encontrado para exportar.', '#d97706');
                 return;
             }
 
@@ -4601,18 +4924,19 @@
             const urlB = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = urlB;
-            a.download = `dashboard-acessos-${rotTurno.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+            a.download = `nao-fizeram-${rotTurno.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
             document.body.appendChild(a);
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(urlB), 1000);
-            mostrarFeedbackDash(`✅ Planilha CSV baixada (${rowsCsv.length} linhas)!`);
+            mostrarFeedbackDash(`✅ Planilha CSV baixada (${rowsCsv.length} pendência(s))!`);
         });
 
         aoReabrirDashboardGraficos = () => {
             tutorAtivoDash = getInstrutorAtivo();
             preencherSelectTutoresDash();
             turmasDesmarcadasManualmente.clear();
+            alunosDesmarcadosEmail.clear();
             const novoCourseId = extrairCourseIdAtualMoodle();
             if (novoCourseId && novoCourseId !== courseIdAtual) {
                 courseIdAtual = novoCourseId;
