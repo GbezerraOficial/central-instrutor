@@ -51,8 +51,9 @@ Assistente-Moodle-Dema-v5.0/
 ├── manifest.json       # Configuração da extensão Chrome (Manifest V3)
 ├── shared-config.js    # Configurações globais, Regex, sanitização e Base Padrão v4.6
 ├── background.js       # Service Worker: cache e sincronização automática com o GitHub
-├── bridge.js           # Ponte segura (ISOLATED <-> MAIN world) via window.postMessage
-├── content.js          # Motor principal injetado no Moodle (UI flutuante + automação DOM/YUI)
+├── bridge.js               # Ponte segura (ISOLATED <-> MAIN world) via window.postMessage
+├── content.js              # Motor principal injetado no Moodle (UI flutuante + automação DOM/YUI)
+├── assistente-dema.user.js # Instalador Userscript (Tampermonkey/Violentmonkey) c/ auto-update via GitHub
 ├── popup.html          # Interface do popup da extensão na barra do navegador
 ├── popup.js            # Lógica de status da sincronização e atalho para o Painel Admin
 ├── admin.html          # Interface do Painel Administrativo (Importação XLSX, Editor e Publicação)
@@ -116,6 +117,13 @@ Quando um instrutor específico está selecionado no painel (ex.: `Kleyton`), a 
 3. Ative a chave **Modo do desenvolvedor** (no canto superior direito).
 4. Clique em **Carregar sem compactação** (*Load unpacked*) e selecione a pasta do projeto.
 5. A extensão será instalada e fará automaticamente a primeira sincronização com a nuvem.
+
+### 4.1-B. Instalação Gratuita com Atualização Automática de Código (Userscript no Chrome)
+Para que novos recursos e correções cheguem automaticamente no Chrome **sem pagar taxa da Chrome Web Store** e **sem precisar baixar pasta novamente**:
+1. Instale gratuitamente na Chrome Web Store a extensão **Violentmonkey** ou **Tampermonkey** (apenas 1 vez). *(Se você já tinha a extensão descompactada antiga no `chrome://extensions`, desative ou remova-a depois de migrar para evitar conflito — suas preferências salvas no Moodle continuam no `localStorage`.)*
+2. Abra o link direto de instalação: `https://raw.githubusercontent.com/GbezerraOficial/central-instrutor/main/Assistente-Moodle-Dema/assistente-dema.user.js`
+3. Clique em **Instalar** na tela que o Violentmonkey/Tampermonkey abrir e recarregue a aba do Moodle (`F5`).
+4. Nas próximas atualizações publicadas no GitHub (`@updateURL`), o gerenciador atualizará o código sozinho (ou imediatamente ao clicar em **Verificar atualizações**).
 
 ---
 

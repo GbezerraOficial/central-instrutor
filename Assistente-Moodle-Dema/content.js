@@ -1,5 +1,7 @@
 (async function() {
     'use strict';
+    if (window.__DEMA_ASSISTENTE_INICIADO__) return;
+    window.__DEMA_ASSISTENTE_INICIADO__ = true;
 
     const VERSAO_EXTENSAO = '5.3';
     const VERSAO_BANCO_TURMAS = '4.6.2';
