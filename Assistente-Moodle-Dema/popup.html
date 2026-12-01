@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Assistente Moodle Demà</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      width: 330px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .header img {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+    .titulo {
+      font-size: 14px;
+      font-weight: 700;
+      color: #001ae6;
+      line-height: 1.2;
+    }
+    .subtitulo {
+      font-size: 11px;
+      color: #64748b;
+    }
+    .card {
+      margin-top: 12px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-left: 4px solid #001ae6;
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .linha {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .label { color: #475569; }
+    .valor { font-weight: 700; color: #0f172a; text-align: right; }
+    .alerta {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      display: none;
+    }
+    .alerta.info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; }
+    .alerta.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .alerta.erro { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .acoes {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    button {
+      width: 100%;
+      padding: 9px 12px;
+      border: none;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    button:hover { opacity: 0.92; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .btn-primario { background: #001ae6; color: #ffffff; }
+    .btn-admin { background: #0f172a; color: #ffffff; }
+    .rodape {
+      margin-top: 10px;
+      font-size: 10.5px;
+      color: #64748b;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <img src="icon48.png" alt="Logo">
+    <div>
+      <div class="titulo">Assistente Moodle Demà v5.1</div>
+      <div class="subtitulo">Unidade Bojador • Sincronização em Nuvem</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="linha">
+      <span class="label">Origem ativa:</span>
+      <span class="valor" id="origem-base">Verificando...</span>
+    </div>
+    <div class="linha">
+      <span class="label">Versão da base:</span>
+      <span class="valor" id="versao-base">—</span>
+    </div>
+    <div class="linha">
+      <span class="label">Atualizado em:</span>
+      <span class="valor" id="data-base">—</span>
+    </div>
+    <div class="linha">
+      <span class="label">Escopo ativo:</span>
+      <span class="valor" id="contagem-base">—</span>
+    </div>
+    <div class="linha">
+      <span class="label">Última checagem:</span>
+      <span class="valor" id="ultima-checagem">—</span>
+    </div>
+  </div>
+
+  <div class="alerta info" id="msg-alerta"></div>
+
+  <div class="acoes">
+    <button type="button" class="btn-primario" id="btn-sync">🔄 Sincronizar Base Agora</button>
+    <button type="button" class="btn-admin" id="btn-admin">⚙️ Painel Admin (Atualizar Turmas)</button>
+  </div>
+
+  <div class="rodape">100% client-side • LGPD • GitHub Sync gratuito</div>
+
+  <script src="shared-config.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

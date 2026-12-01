@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Painel Admin — Assistente Moodle Demà</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      line-height: 1.45;
+    }
+    .topbar {
+      background: #001ae6;
+      color: #ffffff;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 10px rgba(0, 26, 230, 0.25);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .topbar-left img {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: #fff;
+      padding: 2px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 18px;
+    }
+    .topbar p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      opacity: 0.9;
+    }
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .container {
+      max-width: 1180px;
+      margin: 20px auto;
+      padding: 0 18px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 16px;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .muted { color: #64748b; font-size: 12.5px; }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      transition: opacity 0.15s ease;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .btn-primary { background: #001ae6; color: #fff; }
+    .btn-success { background: #16a34a; color: #fff; }
+    .btn-orange { background: #e65100; color: #fff; }
+    .btn-light { background: #e2e8f0; color: #1e293b; }
+    .btn-white { background: #ffffff; color: #001ae6; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; }
+    .dropzone {
+      border: 2px dashed #60a5fa;
+      border-radius: 10px;
+      background: #eff6ff;
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .dropzone.dragover {
+      background: #dbeafe;
+      border-color: #001ae6;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .grid-tutores {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .tutor-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tutor-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .tutor-nome {
+      font-weight: 700;
+      font-size: 14px;
+      color: #0f172a;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #e0e7ff;
+      color: #1e40af;
+    }
+    .pill-m { background: #dbeafe; color: #1d4ed8; }
+    .pill-v { background: #ffedd5; color: #c2410c; }
+    .pill-ok { background: #dcfce7; color: #166534; }
+    .pill-warn { background: #fef3c7; color: #92400e; }
+    input[type="text"], input[type="password"], input[type="date"], select, textarea {
+      width: 100%;
+      padding: 7px 9px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-family: inherit;
+      background: #fff;
+    }
+    textarea {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      resize: vertical;
+    }
+    label.campo-lbl {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 4px;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.ativo {
+      background: #001ae6;
+      color: #ffffff;
+      border-color: #001ae6;
+    }
+    .banner {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      display: none;
+    }
+    .banner.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; display: block; }
+    .banner.erro { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; display: block; }
+    .banner.info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; display: block; }
+    .diff-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .row-flex {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .abas-check {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 8px 0;
+    }
+    .abas-check label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+    details {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+    details summary {
+      cursor: pointer;
+      font-weight: 700;
+      color: #1e3a8a;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img src="icon48.png" alt="Logo">
+      <div>
+        <h1>Painel Admin — Atualização de Turmas (v5.1)</h1>
+        <p id="subtitulo-topo">Carregando estado da nuvem...</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-white" id="link-sharepoint" href="#" target="_blank" rel="noopener noreferrer">📊 Abrir Planilha no SharePoint</a>
+      <button type="button" class="btn btn-light" id="btn-carregar-github">☁️ Carregar Base do GitHub</button>
+      <button type="button" class="btn btn-light" id="btn-carregar-padrao">📦 Restaurar Padrão v4.6</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="banner-global" class="banner"></div>
+
+    <!-- SEÇÃO 1: IMPORTAR XLSX DO SHAREPOINT -->
+    <section class="card">
+      <h2>1. Importar Planilha (.xlsx / .csv) baixada do SharePoint</h2>
+      <p class="muted">
+        Baixe a planilha como <strong>.xlsx</strong> no SharePoint (<em>Arquivo → Criar uma Cópia → Baixar uma Cópia</em>) e solte aqui. A leitura é feita 100% localmente no navegador, sem enviar o arquivo a nenhum servidor externo.
+      </p>
+
+      <div class="dropzone" id="dropzone">
+        <strong>📂 Arraste o arquivo .xlsx ou .csv aqui</strong> ou clique para selecionar no computador
+        <input type="file" id="input-arquivo" accept=".xlsx,.csv,.tsv,.txt" class="hidden">
+      </div>
+
+      <div id="painel-config-import" class="hidden" style="margin-top: 14px;">
+        <div class="row-flex" style="justify-content: space-between;">
+          <strong id="nome-arquivo-lido" style="font-size: 13px;"></strong>
+          <span class="pill pill-ok" id="resumo-extracao"></span>
+        </div>
+
+        <div style="margin-top: 10px;">
+          <label class="campo-lbl">Abas da planilha para importar:</label>
+          <div class="abas-check" id="lista-abas-check"></div>
+        </div>
+
+        <div class="grid-2" style="margin-top: 8px;">
+          <div>
+            <label class="campo-lbl" for="filtro-unidade">Filtrar Unidade (se houver coluna Unidade):</label>
+            <input type="text" id="filtro-unidade" value="Bojador" placeholder="Ex: Bojador (deixe vazio para todas)">
+          </div>
+          <div>
+            <label class="campo-lbl" for="modo-importacao">Como aplicar no editor:</label>
+            <select id="modo-importacao">
+              <option value="substituir">Substituir lista de tutores/turmas pela planilha</option>
+              <option value="mesclar">Mesclar com os tutores atualmente no editor</option>
+            </select>
+          </div>
+        </div>
+
+        <details style="margin-top: 10px;">
+          <summary>Ajuste manual de colunas (opcional — caso o formato da planilha mude)</summary>
+          <div class="grid-2" style="margin-top: 10px;">
+            <div>
+              <label class="campo-lbl" for="col-turma">Índice da coluna Turma (0=A, 1=B... ou vazio=Auto):</label>
+              <input type="text" id="col-turma" placeholder="Automático">
+            </div>
+            <div>
+              <label class="campo-lbl" for="col-tutor">Índice da coluna Tutor (0=A, 1=B... ou vazio=Auto):</label>
+              <input type="text" id="col-tutor" placeholder="Automático">
+            </div>
+            <div>
+              <label class="campo-lbl" for="col-modulo">Índice da coluna Módulo (opcional):</label>
+              <input type="text" id="col-modulo" placeholder="Automático">
+            </div>
+            <div>
+              <label class="campo-lbl" for="col-unidade">Índice da coluna Unidade (opcional):</label>
+              <input type="text" id="col-unidade" placeholder="Automático">
+            </div>
+          </div>
+        </details>
+
+        <div id="diagnostico-abas" class="muted" style="margin-top: 8px;"></div>
+
+        <div class="row-flex" style="margin-top: 12px;">
+          <button type="button" class="btn btn-light" id="btn-reprocessar">🔁 Reprocessar Planilha</button>
+          <button type="button" class="btn btn-success" id="btn-aplicar-importacao">✅ Aplicar Dados Extraídos no Editor</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SEÇÃO 2: EDITOR VISUAL DA BASE -->
+    <section class="card">
+      <div class="row-flex" style="justify-content: space-between; margin-bottom: 10px;">
+        <h2 style="margin: 0;">2. Revisar e Editar Base antes de Publicar</h2>
+        <span class="pill" id="resumo-rascunho">0 tutores • 0 turmas</span>
+      </div>
+
+      <div class="tabs">
+        <button type="button" class="tab-btn ativo" data-tab="tutores">👤 Tutores e Turmas</button>
+        <button type="button" class="tab-btn" data-tab="regras">📅 Dias Efetivos e Substituições</button>
+        <button type="button" class="tab-btn" data-tab="modulos">📚 Módulos (Gráfico)</button>
+        <button type="button" class="tab-btn" data-tab="json">{ } Prévia do turmas.json</button>
+      </div>
+
+      <!-- TAB TUTORES -->
+      <div id="tab-tutores">
+        <div class="row-flex" style="justify-content: space-between;">
+          <div class="row-flex" style="flex: 1;">
+            <input type="text" id="novo-tutor-nome" placeholder="Nome do novo tutor (ex: Carlos Silva)" style="max-width: 260px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-tutor">👤+ Adicionar Tutor</button>
+          </div>
+          <input type="text" id="busca-tutor" placeholder="🔎 Filtrar tutor ou código..." style="max-width: 240px;">
+        </div>
+        <div class="grid-tutores" id="grid-tutores"></div>
+      </div>
+
+      <!-- TAB REGRAS -->
+      <div id="tab-regras" class="hidden">
+        <div class="grid-2">
+          <div>
+            <label class="campo-lbl" for="editor-dia-efetivo">Exceções de Dia Efetivo (1 por linha: CODIGO = DIA 2..6):</label>
+            <textarea id="editor-dia-efetivo" rows="10" placeholder="3872.APC01.4M.115 = 2"></textarea>
+            <p class="muted">Use quando o dígito da turma difere do dia real da grade horária (2=2ª, 3=3ª, 4=4ª, 5=5ª, 6=6ª).</p>
+          </div>
+          <div>
+            <label class="campo-lbl" for="editor-substituicoes">Janelas / Substituições (1 por linha: Titular: Sub1, Sub2):</label>
+            <textarea id="editor-substituicoes" rows="10" placeholder="Kleyton: Glaucineia, Fernanda"></textarea>
+            <p class="muted">Define quem pode substituir quem quando o instrutor selecionado não tem turmas próprias na sala.</p>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-salvar-regras" style="margin-top: 8px;">💾 Aplicar Regras</button>
+      </div>
+
+      <!-- TAB MODULOS -->
+      <div id="tab-modulos" class="hidden">
+        <label class="campo-lbl" for="editor-modulos">Resumo dos Módulos (1 por linha: Módulo | Total | Tutores | Janela):</label>
+        <textarea id="editor-modulos" rows="10"></textarea>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-salvar-modulos" style="margin-top: 8px;">💾 Aplicar Módulos</button>
+      </div>
+
+      <!-- TAB JSON -->
+      <div id="tab-json" class="hidden">
+        <textarea id="preview-json" rows="16" readonly></textarea>
+      </div>
+    </section>
+
+    <!-- SEÇÃO 3: DIFF E PUBLICAÇÃO NO GITHUB -->
+    <section class="card">
+      <h2>3. Publicar para Todos os Tutores (Armazenamento Gratuito no GitHub)</h2>
+
+      <div class="grid-2" style="margin-bottom: 12px;">
+        <div>
+          <label class="campo-lbl" for="input-versao-pub">Versão desta publicação (sempre maior ou igual à anterior):</label>
+          <input type="text" id="input-versao-pub" placeholder="Ex: 4.7.1">
+        </div>
+        <div>
+          <label class="campo-lbl" for="input-data-pub">Data de referência (atualizado_em):</label>
+          <input type="date" id="input-data-pub">
+        </div>
+      </div>
+
+      <label class="campo-lbl">Comparativo com a base atual no GitHub:</label>
+      <div class="diff-box" id="diff-box"></div>
+
+      <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+        <label class="campo-lbl" for="github-token">Token do GitHub (Fine-grained PAT com permissão Contents: Read &amp; Write):</label>
+        <div class="row-flex">
+          <input type="password" id="github-token" placeholder="github_pat_..." style="flex: 1; min-width: 240px;">
+          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
+            <input type="checkbox" id="chk-lembrar-token"> Lembrar token apenas neste navegador
+          </label>
+          <button type="button" class="btn btn-light btn-sm" id="btn-limpar-token">🗑️ Apagar Token</button>
+        </div>
+
+        <div class="row-flex" style="margin-top: 14px;">
+          <button type="button" class="btn btn-success" id="btn-publicar-github">🚀 Publicar no GitHub (Atualizar Todos os Tutores)</button>
+          <button type="button" class="btn btn-primary" id="btn-baixar-json">💾 Baixar turmas.json</button>
+          <button type="button" class="btn btn-light" id="btn-copiar-json">📋 Copiar JSON</button>
+        </div>
+        <div id="resultado-publicacao" class="banner" style="margin-top: 12px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared-config.js"></script>
+  <script src="xlsx-parser.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

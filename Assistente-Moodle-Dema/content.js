@@ -1,0 +1,5173 @@
+(async function() {
+    'use strict';
+
+    const VERSAO_EXTENSAO = '5.1';
+    const VERSAO_BANCO_TURMAS = '4.6';
+    const LIMITE_TUTORES_PERS = 80;
+    const LIMITE_TURMAS_LISTA = 2000;
+    const LIMITE_MODULOS = 40;
+    const LIMITE_BYTES_SYNC = 512 * 1024;
+    const URL_SINCRONIZACAO_TURMAS = 'https://raw.githubusercontent.com/GbezerraOficial/central-instrutor/main/turmas.json';
+
+    const REGEX_MANHA = /\.\d+M\./i;
+    const REGEX_TARDE = /\.\d+V\./i;
+    const REGEX_EXTRATOR_CODIGOS = /(?<![0-9])\d+(?:\.0)?\.APC\.?\d+\.[0-9]+[MV]\.\d+(?![0-9])/gi;
+    const REGEX_VALIDADOR_CODIGO = /^\d+(?:\.0)?\.APC\.?\d+\.[0-9]+[MV]\.\d+$/i;
+    const REGEX_VALIDADOR_CODIGO_GENERICO = /^\d+(?:\.[A-Z0-9-]+)*\.\d+[MV]\.\d+$/i;
+    const REGEX_NOME_INSTRUTOR = /^[\p{L}\s.-]{2,40}$/u;
+    const REGEX_VERSAO_SEGURA = /^\d{1,4}(?:\.\d{1,4}){0,3}$/;
+    const CHAVES_PROIBIDAS = new Set([
+        '__proto__', 'prototype', 'constructor', 'TODAS',
+        'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf',
+        'propertyIsEnumerable', 'toLocaleString'
+    ]);
+
+    function temChavePropria(obj, chave) {
+        return Boolean(obj) && typeof chave === 'string' && Object.prototype.hasOwnProperty.call(obj, chave);
+    }
+
+    function criarMapaNulo(origem) {
+        const mapa = Object.create(null);
+        if (origem && typeof origem === 'object') {
+            for (const k of Object.keys(origem)) {
+                if (!CHAVES_PROIBIDAS.has(k) && !temChavePropria(Object.prototype, k)) {
+                    mapa[k] = origem[k];
+                }
+            }
+        }
+        return mapa;
+    }
+
+    // Base oficial de turmas extraída integralmente da planilha da Unidade Bojador (v4.6 - 339 alocações em 9 módulos)
+    let INSTRUTORES_PADRAO = criarMapaNulo({
+        // MÓDULO: PROFISSIONALIZANTE (45 turmas)
+        "Cleonice": [
+            "3872.APC02.2M.100","3872.APC02.2M.103","3872.APC02.2M.108","3872.APC02.2M.113","3872.APC02.2M.52","3872.APC02.2M.54","3872.APC02.2M.71","3872.APC02.2M.85","3872.APC02.2M.89","3872.APC02.2M.91","3872.APC02.2M.96","3872.APC02.2M.98",
+            "3872.APC02.2V.100","3872.APC02.2V.104","3872.APC02.2V.106","3872.APC02.2V.108","3872.APC02.2V.71","3872.APC02.2V.78","3872.APC02.2V.85","3872.APC02.2V.89","3872.APC02.2V.91","3872.APC02.2V.98",
+            "3872.APC02.3M.104","3872.APC02.3M.96",
+            "3872.APC02.3V.104","3872.APC02.3V.52","3872.APC02.3V.54","3872.APC02.3V.96",
+            "3872.APC02.4M.100","3872.APC02.4M.113","3872.APC02.4M.52","3872.APC02.4M.54","3872.APC02.4M.57","3872.APC02.4M.85","3872.APC02.4M.94","3872.APC02.4M.96",
+            "3872.APC02.4V.100","3872.APC02.4V.103","3872.APC02.4V.113","3872.APC02.4V.54","3872.APC02.4V.85","3872.APC02.4V.96","3872.APC02.4V.98",
+            "3872.APC02.6M.106","3872.APC02.6V.106"
+        ],
+        // MÓDULO: INTEGRAÇÃO 6H (31 turmas)
+        "Fernanda": [
+            "3872.APC00.0M.103","3872.APC00.0M.107","3872.APC00.0M.109","3872.APC00.0M.114","3872.APC00.0M.53","3872.APC00.0M.55","3872.APC00.0M.58","3872.APC00.0M.72","3872.APC00.0M.75","3872.APC00.0M.79","3872.APC00.0M.86","3872.APC00.0M.90","3872.APC00.0M.93","3872.APC00.0M.95","3872.APC00.0M.96","3872.APC00.0M.99",
+            "3872.APC00.0V.103","3872.APC00.0V.107","3872.APC00.0V.109","3872.APC00.0V.113","3872.APC00.0V.53","3872.APC00.0V.55","3872.APC00.0V.58","3872.APC00.0V.72","3872.APC00.0V.75","3872.APC00.0V.79","3872.APC00.0V.86","3872.APC00.0V.90","3872.APC00.0V.93","3872.APC00.0V.96","3872.APC00.0V.99"
+        ],
+        // MÓDULO: INTEGRAÇÃO 4H (21 turmas)
+        "Glaucineia": [
+            "3872.APC00.0M.105","3872.APC00.0M.106","3872.APC00.0M.52","3872.APC00.0M.57","3872.APC00.0M.73","3872.APC00.0M.74","3872.APC00.0M.76","3872.APC00.0M.78","3872.APC00.0M.89","3872.APC00.0M.91","3872.APC00.0M.97","3872.APC00.0M.98",
+            "3872.APC00.0V.100","3872.APC00.0V.104","3872.APC00.0V.105","3872.APC00.0V.116","3872.APC00.0V.52","3872.APC00.0V.54","3872.APC00.0V.78","3872.APC00.0V.89","3872.APC00.0V.98"
+        ],
+        // MÓDULO: EMPREGABILIDADE (66 turmas) + MÓDULO: Profissionalizante 4.0 (33 turmas) = 99 turmas
+        "Guilherme": [
+            "03872.APC09.0M.54","3872.APC09.0M.100","3872.APC09.0M.104","3872.APC09.0M.105","3872.APC09.0M.106","3872.APC09.0M.108","3872.APC09.0M.115","3872.APC09.0M.52","3872.APC09.0M.55","3872.APC09.0M.57","3872.APC09.0M.71","3872.APC09.0M.74","3872.APC09.0M.76","3872.APC09.0M.78","3872.APC09.0M.85","3872.APC09.0M.89","3872.APC09.0M.91","3872.APC09.0M.92","3872.APC09.0M.94","3872.APC09.0M.96","3872.APC09.0M.97","3872.APC09.0M.98",
+            "3872.APC09.0V.01","3872.APC09.0V.100","3872.APC09.0V.104","3872.APC09.0V.105","3872.APC09.0V.106","3872.APC09.0V.108","3872.APC09.0V.115","3872.APC09.0V.52","3872.APC09.0V.54","3872.APC09.0V.55","3872.APC09.0V.57","3872.APC09.0V.71","3872.APC09.0V.74","3872.APC09.0V.76","3872.APC09.0V.78","3872.APC09.0V.85","3872.APC09.0V.89","3872.APC09.0V.91","3872.APC09.0V.94","3872.APC09.0V.96","3872.APC09.0V.97","3872.APC09.0V.98",
+            "3872.APC09.1M.71","4.0.APC09.0M.91","4.0.APC09.0V.91","4.APC09.0M.71","4.APC09.0V.78",
+            "671.APC09.0M.105","671.APC09.0M.106","671.APC09.0M.54","671.APC09.0M.71","671.APC09.0M.74","671.APC09.0M.78","671.APC09.0M.85","671.APC09.0M.91","671.APC09.0M.97",
+            "671.APC09.0V.106","671.APC09.0V.54","671.APC09.0V.71","671.APC09.0V.74","671.APC09.0V.78","671.APC09.0V.85","671.APC09.0V.91","671.APC09.0V.96",
+            "4.0.APC02.2M.91","4.0.APC02.2V.91","4.0.APC02.3M.91","4.0.APC02.3V.91","4.0.APC02.4M.91","4.0.APC02.4V.91","4.0.APC02.5M.91","4.0.APC02.5V.91",
+            "4.APC02.2M.54","4.APC02.2M.71","4.APC02.2M.85","4.APC02.2V.100","4.APC02.2V.71","4.APC02.2V.85","4.APC02.2V.94",
+            "4.APC02.3M.100","4.APC02.3M.74","4.APC02.3M.78","4.APC02.3M.79","4.APC02.3M.89","4.APC02.3V.100","4.APC02.3V.103","4.APC02.3V.78",
+            "4.APC02.4M.100","4.APC02.4M.103","4.APC02.4M.71","4.APC02.4M.98","4.APC02.4V.100","4.APC02.4V.103","4.APC02.4V.71","4.APC02.4V.74","4.APC02.4V.96",
+            "4.APC02.5M.100"
+        ],
+        // MÓDULO: ESPECÍFICO ADMINISTRATIVO (29 turmas) + MÓDULO: COMÉRCIO E VAREJO (10 turmas) = 39 turmas
+        "Kleyton": [
+            "3872.APC01.2M.108","3872.APC01.2V.108","3872.APC01.2M.71","3872.APC01.2V.71","3872.APC01.2M.85","3872.APC01.2V.85","3872.APC01.5M.85","3872.APC01.5V.85","3872.APC01.2V.78","3872.APC01.2M.94","3872.APC01.5M.98","3872.APC01.5V.98","3872.APC01.2M.57","3872.APC01.2V.89","3872.APC01.2M.54","3872.APC01.2V.54","3872.APC01.2M.107","3872.APC01.5V.106","671.APC01.2M.74","3872.APC01.2M.101","3872.APC01.2V.101","3872.APC01.5M.101","3872.APC01.5V.101","3872.APC01.2M.91","3872.APC01.2V.91","3872.APC01.2M.97","3872.APC01.2V.97","3872.APC01.2M.105","3872.APC01.2V.113",
+            "3872.APC01.4M.110","3872.APC01.4M.113","3872.APC01.4M.55","3872.APC01.4M.86","3872.APC01.4V.108","3872.APC01.4V.110","3872.APC01.4V.113","3872.APC01.4V.55","3872.APC01.4V.86","671.APC01.4M.72"
+        ],
+        // MÓDULO: ESPECÍFICO BANCÁRIO JOVEM (7 turmas) + MÓDULO: ESPECÍFICO BANCÁRIO ADOLESCENTE (22 turmas) = 29 turmas
+        "Luciana": [
+            "3872.APC01.2M.104","3872.APC01.2M.90","3872.APC01.2V.104","3872.APC01.2V.96","3872.APC01.4M.115","3872.APC01.4V.101","3872.APC01.4V.103",
+            "3872.APC01.4M.104","3872.APC01.4M.106","3872.APC01.4M.109","3872.APC01.4M.72","3872.APC01.4M.76","3872.APC01.4M.85","3872.APC01.4M.89","3872.APC01.4M.92","3872.APC01.4M.94","3872.APC01.4M.97","671.APC01.4M.113","3872.APC01.2M.52","3872.APC01.2M.55","3872.APC01.4M.54",
+            "3872.APC01.2V.106","3872.APC01.4V.104","3872.APC01.4V.109","3872.APC01.4V.85","3872.APC01.4V.89","3872.APC01.4V.92","3872.APC01.4V.96","671.APC01.4V.101"
+        ],
+        // MÓDULO: INTEGRAÇÃO 4H (18 turmas)
+        "Marla": [
+            "3872.APC00.0M.100","3872.APC00.0M.108","3872.APC00.0M.114","3872.APC00.0M.115","3872.APC00.0M.116","3872.APC00.0M.54","3872.APC00.0M.85","3872.APC00.0M.94",
+            "3872.APC00.0V.106","3872.APC00.0V.108","3872.APC00.0V.57","3872.APC00.0V.71","3872.APC00.0V.74","3872.APC00.0V.76","3872.APC00.0V.85","3872.APC00.0V.91","3872.APC00.0V.94","3872.APC00.0V.97"
+        ],
+        // MÓDULO: PROFISSIONALIZANTE (57 turmas)
+        "Nibson": [
+            "4.0.APC02.2M.91","4.0.APC02.2V.91","4.0.APC02.3M.91","4.0.APC02.3V.91","4.0.APC02.4M.91","4.0.APC02.4V.91",
+            "4.APC02.2M.71","4.APC02.2M.85","4.APC02.2V.100","4.APC02.2V.85","4.APC02.2V.94","4.APC02.3V.78","4.APC02.4M.100","4.APC02.4M.103","4.APC02.4M.71","4.APC02.4V.100","4.APC02.4V.71","4.APC02.4V.96",
+            "671.APC.02.4M.100","671.APC.02.4V.100",
+            "671.APC02.2M.54","671.APC02.2M.71","671.APC02.2M.91","671.APC02.2M.96","671.APC02.2M.98",
+            "671.APC02.2V.100","671.APC02.2V.104","671.APC02.2V.106","671.APC02.2V.71","671.APC02.2V.78","671.APC02.2V.91","671.APC02.2V.96","671.APC02.2V.98",
+            "671.APC02.3M.100","671.APC02.3M.78","671.APC02.3V.106","671.APC02.3V.71","671.APC02.3V.78","671.APC02.3V.96",
+            "671.APC02.4M.104","671.APC02.4M.106","671.APC02.4M.108","671.APC02.4M.54","671.APC02.4M.71","671.APC02.4M.74","671.APC02.4M.76","671.APC02.4M.85","671.APC02.4M.92","671.APC02.4M.97",
+            "671.APC02.4V.104","671.APC02.4V.54","671.APC02.4V.71","671.APC02.4V.78","671.APC02.4V.85","671.APC02.4V.97","671.APC02.4V.98",
+            "671.APC02.5V.71"
+        ]
+    });
+
+    // Metadados dos 9 módulos da planilha para o Gráfico de Análise
+    let RESUMO_MODULOS_PLANILHA = Object.freeze([
+        { modulo: "Integração 4h", total: 39, tutores: "Glaucineia (21) • Marla (18)", janela: "Glaucineia: 3ª (Kleyton) | Marla: 6ª (Luciana)" },
+        { modulo: "Integração 6h", total: 31, tutores: "Fernanda (31)", janela: "Fernanda: 5ª (Nibson)" },
+        { modulo: "Empregabilidade", total: 66, tutores: "Guilherme (66)", janela: "Guilherme: 3ª (Luciana)" },
+        { modulo: "Profissionalizante 4.0", total: 33, tutores: "Guilherme (33)", janela: "6ª feira (Módulo sem turma)" },
+        { modulo: "Profissionalizante", total: 102, tutores: "Nibson (57) • Cleonice (45)", janela: "6ª feira (Módulo sem turma)" },
+        { modulo: "Específico ADM", total: 29, tutores: "Kleyton (29)", janela: "6ª feira (Módulo sem turma)" },
+        { modulo: "Bancário Adolescente", total: 22, tutores: "Luciana (22)", janela: "5ª feira (Módulo sem turma)" },
+        { modulo: "Comércio e Varejo", total: 10, tutores: "Kleyton (10)", janela: "6ª feira (Módulo sem turma)" },
+        { modulo: "Bancário Jovem", total: 7, tutores: "Luciana (7)", janela: "5ª feira (Módulo sem turma)" }
+    ]);
+
+    // Mapeamento de dia efetivo na Grade Horária para turmas cujo dígito difere do dia do módulo na planilha
+    let DIA_EFETIVO_POR_TURMA = Object.freeze(criarMapaNulo({
+        "3872.APC01.4M.115": 2,
+        "3872.APC01.4V.101": 2,
+        "3872.APC01.4V.103": 2,
+        "3872.APC01.2M.52": 4,
+        "3872.APC01.2M.55": 4,
+        "3872.APC01.2V.106": 4
+    }));
+
+    // Mapeamento de Janela Pedagógica e Substituições da planilha
+    let SUBSTITUICOES_JANELA = Object.freeze(criarMapaNulo({
+        "Kleyton": ["Glaucineia", "Fernanda"],
+        "Luciana": ["Marla", "Guilherme", "Fernanda", "Cleonice"],
+        "Nibson": ["Fernanda", "Guilherme"],
+        "Cleonice": ["Marla", "Kleyton", "Nibson"],
+        "Fernanda": ["Guilherme", "Glaucineia", "Marla"],
+        "Glaucineia": ["Luciana", "Kleyton", "Marla", "Fernanda", "Guilherme"],
+        "Guilherme": ["Marla", "Glaucineia", "Luciana", "Kleyton"],
+        "Marla": ["Glaucineia", "Luciana"]
+    }));
+
+    function lerStorageSeguro(chave) {
+        try { return localStorage.getItem(chave); } catch (e) { return null; }
+    }
+
+    function salvarStorageSeguro(chave, valor) {
+        try { localStorage.setItem(chave, valor); } catch (e) {}
+    }
+
+    function removerStorageSeguro(chave) {
+        try { localStorage.removeItem(chave); } catch (e) {}
+    }
+
+    function nomeInstrutorSeguro(nome) {
+        if (typeof nome !== 'string') return false;
+        const limpo = nome.trim();
+        if (!limpo || limpo !== nome) return false;
+        if (CHAVES_PROIBIDAS.has(limpo) || CHAVES_PROIBIDAS.has(limpo.toUpperCase()) || temChavePropria(Object.prototype, limpo)) {
+            return false;
+        }
+        return REGEX_NOME_INSTRUTOR.test(limpo);
+    }
+
+    // =========================================================================
+    // GERENCIAMENTO INTELIGENTE DE TUTORES PERSONALIZADOS E PERSISTÊNCIA MANUAL
+    // =========================================================================
+    function obterTutoresPersonalizados() {
+        const raw = lerStorageSeguro('dema_tutores_personalizados');
+        if (!raw || raw.length > 20000) return [];
+        try {
+            const arr = JSON.parse(raw);
+            if (!Array.isArray(arr)) return [];
+            const vistos = new Set();
+            const saida = [];
+            for (let i = 0; i < arr.length && saida.length < LIMITE_TUTORES_PERS; i++) {
+                const n = typeof arr[i] === 'string' ? arr[i].trim() : '';
+                if (nomeInstrutorSeguro(n) && !vistos.has(n)) {
+                    vistos.add(n);
+                    saida.push(n);
+                }
+            }
+            return saida;
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function obterTutoresModificados() {
+        const raw = lerStorageSeguro('dema_tutores_modificados');
+        if (!raw || raw.length > 20000) return [];
+        try {
+            const arr = JSON.parse(raw);
+            if (!Array.isArray(arr)) return [];
+            const vistos = new Set();
+            const saida = [];
+            for (let i = 0; i < arr.length && saida.length < LIMITE_TUTORES_PERS; i++) {
+                const n = typeof arr[i] === 'string' ? arr[i].trim() : '';
+                if (nomeInstrutorSeguro(n) && !vistos.has(n)) {
+                    vistos.add(n);
+                    saida.push(n);
+                }
+            }
+            return saida;
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function ehTutorPersonalizado(nome) {
+        return !temChavePropria(INSTRUTORES_PADRAO, nome) && obterTutoresPersonalizados().includes(nome);
+    }
+
+    function obterTodosNomesInstrutores() {
+        const padrao = Object.keys(INSTRUTORES_PADRAO);
+        const pers = obterTutoresPersonalizados();
+        const unicos = new Set([...padrao, ...pers]);
+        return Array.from(unicos);
+    }
+
+    function instrutorValido(nome) {
+        if (typeof nome !== 'string') return false;
+        const limpo = nome.trim();
+        if (!nomeInstrutorSeguro(limpo)) return false;
+        return temChavePropria(INSTRUTORES_PADRAO, limpo) || obterTutoresPersonalizados().includes(limpo);
+    }
+
+    // Sincroniza versão sem apagar as turmas manuais nem os tutores novos do usuário
+    (function sincronizarVersaoStorage() {
+        const versaoSalva = lerStorageSeguro('dema_versao_turmas');
+        if (versaoSalva !== VERSAO_BANCO_TURMAS) {
+            const modificados = new Set(obterTutoresModificados());
+            const personalizados = new Set(obterTutoresPersonalizados());
+
+            // Apenas atualiza o cache dos tutores padrão que NÃO foram editados manualmente pelo usuário
+            Object.keys(INSTRUTORES_PADRAO).forEach(nome => {
+                if (!modificados.has(nome) && !personalizados.has(nome)) {
+                    removerStorageSeguro('dema_lista_' + nome);
+                }
+            });
+            salvarStorageSeguro('dema_versao_turmas', VERSAO_BANCO_TURMAS);
+        }
+    })();
+
+    // =========================================================================
+    // FECHAMENTO GLOBAL E AUTOMÁTICO DA BARRA LATERAL ESQUERDA EM TODO O MOODLE
+    // =========================================================================
+    let usuarioAbriuLateralManualmente = false;
+    let preferenciaLateralSincronizada = false;
+
+    // Detecta se o próprio usuário clicou manualmente no botão de abrir a barra lateral esquerda
+    document.addEventListener('click', (ev) => {
+        const alvo = ev.target && typeof ev.target.closest === 'function'
+            ? ev.target.closest('[data-action="opendrawer"], [data-action="toggle-drawer"], .drawer-left-toggle button')
+            : null;
+        if (alvo && ev.isTrusted) {
+            const targetAttr = (alvo.getAttribute('data-target') || alvo.getAttribute('data-side') || '').toLowerCase();
+            if (targetAttr.includes('courseindex') || targetAttr.includes('left') || targetAttr.includes('nav-drawer') || !targetAttr) {
+                usuarioAbriuLateralManualmente = true;
+            }
+        }
+    }, true);
+
+    function fecharBarraLateralEsquerdaMoodle(forcarMesmoSeManual = false) {
+        if (usuarioAbriuLateralManualmente && !forcarMesmoSeManual) return false;
+        if (forcarMesmoSeManual) usuarioAbriuLateralManualmente = false;
+
+        let fechouAlguma = false;
+        try {
+            // 1. Clica no botão nativo de fechar drawer esquerdo do Moodle 4.x
+            const botoesFecharMoodle4 = document.querySelectorAll(
+                '#theme_boost-drawers-courseindex.show button[data-action="closedrawer"], ' +
+                '#theme_boost-drawers-courseindex.show .drawerheader button, ' +
+                '.drawer-left.show button[data-action="closedrawer"], ' +
+                '.drawer-left.show .drawertoggle, ' +
+                '.drawer.drawer-left.show .drawerheader button, ' +
+                'button[data-toggler="drawers"][data-action="closedrawer"][data-target*="courseindex"]'
+            );
+            botoesFecharMoodle4.forEach(btn => {
+                if (btn) {
+                    try { btn.click(); } catch (e) {}
+                    fechouAlguma = true;
+                }
+            });
+
+            // 2. Remove classe .show dos drawers à esquerda (Moodle 4.x)
+            const drawersEsquerdaM4 = document.querySelectorAll(
+                '#theme_boost-drawers-courseindex.show, .drawer-left.show, [data-region="fixed-drawer"].drawer-left.show'
+            );
+            drawersEsquerdaM4.forEach(drw => {
+                drw.classList.remove('show');
+                drw.setAttribute('aria-hidden', 'true');
+                fechouAlguma = true;
+            });
+
+            // 3. Remove classe .show-drawer-left do #page / .drawers
+            const containersComMargemEsquerda = document.querySelectorAll(
+                '#page.show-drawer-left, .drawers.show-drawer-left, #topofscroll.show-drawer-left'
+            );
+            containersComMargemEsquerda.forEach(el => {
+                el.classList.remove('show-drawer-left');
+                fechouAlguma = true;
+            });
+
+            // 4. Moodle 3.x (Boost Nav Drawer - #nav-drawer)
+            const navDrawerM3 = document.getElementById('nav-drawer');
+            if (navDrawerM3 && !navDrawerM3.classList.contains('closed')) {
+                const btnToggleM3 = document.querySelector(
+                    'button[data-action="toggle-drawer"][data-side="left"], ' +
+                    '[data-region="drawer-toggle"] button[aria-expanded="true"], ' +
+                    '#nav-drawer-toggle'
+                );
+                if (btnToggleM3) {
+                    try { btnToggleM3.click(); } catch (e) {}
+                }
+                navDrawerM3.classList.add('closed');
+                navDrawerM3.classList.remove('show');
+                navDrawerM3.setAttribute('aria-hidden', 'true');
+                fechouAlguma = true;
+            }
+
+            // 5. Limpeza de classes no body e atualização sob demanda de preferência do Moodle
+            if (document.body) {
+                if (
+                    document.body.classList.contains('drawer-open-left') ||
+                    document.body.classList.contains('drawer-open-index')
+                ) {
+                    document.body.classList.remove('drawer-open-left', 'drawer-open-index');
+                    fechouAlguma = true;
+                }
+            }
+
+            if ((fechouAlguma || forcarMesmoSeManual) && (!preferenciaLateralSincronizada || forcarMesmoSeManual)) {
+                if (window.M && M.util && typeof M.util.set_user_preference === 'function') {
+                    try {
+                        M.util.set_user_preference('drawer-open-index', '0');
+                        M.util.set_user_preference('drawer-open-nav', 'false');
+                        preferenciaLateralSincronizada = true;
+                    } catch (e) {}
+                }
+            }
+        } catch (e) {}
+        return fechouAlguma;
+    }
+
+    fecharBarraLateralEsquerdaMoodle();
+    [150, 400, 900, 1600, 2800].forEach(atraso => {
+        setTimeout(() => fecharBarraLateralEsquerdaMoodle(), atraso);
+    });
+
+    // Observer com debounce leve para não sobrecarregar a CPU da página
+    let timerObsLateral = null;
+    const obsLateralGlobal = new MutationObserver(() => {
+        if (usuarioAbriuLateralManualmente) return;
+        if (timerObsLateral) return;
+        timerObsLateral = setTimeout(() => {
+            timerObsLateral = null;
+            if (!usuarioAbriuLateralManualmente) {
+                const abriuSozinho = document.querySelector(
+                    '#theme_boost-drawers-courseindex.show, .drawer-left.show, #page.show-drawer-left, #nav-drawer:not(.closed), body.drawer-open-left, body.drawer-open-index'
+                );
+                if (abriuSozinho) {
+                    fecharBarraLateralEsquerdaMoodle();
+                }
+            }
+        }, 120);
+    });
+
+    if (document.documentElement) {
+        obsLateralGlobal.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class'],
+            subtree: true
+        });
+    }
+
+    function normalizarCodigoTurma(str) {
+        return String(str || '')
+            .toUpperCase()
+            .trim()
+            .replace(/^0+(\d)/, '$1')
+            .replace(/^4\.0\.APC/, '4.APC')
+            .replace(/\.APC\.(\d)/, '.APC$1')
+            .replace(/\.0+(\d+[MV]\.)/, '.$1')
+            .replace(/\.0+(\d+)$/, '.$1');
+    }
+
+    // Sanitiza e extrai códigos com inteligência e tolerância a quebras e espaços
+    function sanitizarListaTurmas(listaOuTexto) {
+        if (!listaOuTexto) return [];
+        let itens = [];
+        if (Array.isArray(listaOuTexto)) {
+            itens = listaOuTexto.slice(0, LIMITE_TURMAS_LISTA);
+        } else if (typeof listaOuTexto === 'string') {
+            itens = listaOuTexto.slice(0, 250000).split(/[\r\n,;]+/);
+        } else {
+            return [];
+        }
+
+        const resultado = [];
+        const vistos = new Set();
+
+        for (let i = 0; i < itens.length && resultado.length < LIMITE_TURMAS_LISTA; i++) {
+            const item = typeof itens[i] === 'string' ? itens[i].trim() : '';
+            if (!item) continue;
+
+            const extraidos = extrairCodigosDeTexto(item);
+            if (extraidos.length > 0) {
+                for (let k = 0; k < extraidos.length && resultado.length < LIMITE_TURMAS_LISTA; k++) {
+                    const cod = extraidos[k].trim();
+                    const norm = normalizarCodigoTurma(cod);
+                    if (norm && !vistos.has(norm)) {
+                        vistos.add(norm);
+                        resultado.push(cod);
+                    }
+                }
+            } else if (item.length <= 64 && (REGEX_VALIDADOR_CODIGO.test(item) || (!item.includes('@') && !item.includes('/') && REGEX_VALIDADOR_CODIGO_GENERICO.test(item)))) {
+                const norm = normalizarCodigoTurma(item);
+                if (norm && !vistos.has(norm)) {
+                    vistos.add(norm);
+                    resultado.push(item);
+                }
+            }
+        }
+        return resultado;
+    }
+
+    function sanitizarMapaInstrutores(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+        const novoMapa = Object.create(null);
+        const chaves = Object.keys(obj);
+        if (chaves.length === 0 || chaves.length > LIMITE_TUTORES_PERS) return null;
+        for (const k of chaves) {
+            if (!temChavePropria(obj, k)) continue;
+            const nomeLimpo = typeof k === 'string' ? k.trim() : '';
+            if (!nomeInstrutorSeguro(nomeLimpo)) continue;
+            const listaLimpa = sanitizarListaTurmas(obj[k]);
+            if (listaLimpa && listaLimpa.length > 0) {
+                novoMapa[nomeLimpo] = listaLimpa;
+            }
+        }
+        return Object.keys(novoMapa).length > 0 ? novoMapa : null;
+    }
+
+    function sanitizarResumoModulos(arr) {
+        if (!Array.isArray(arr) || arr.length === 0) return null;
+        const saida = [];
+        for (let i = 0; i < arr.length && saida.length < LIMITE_MODULOS; i++) {
+            const item = arr[i];
+            if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+            const modulo = typeof item.modulo === 'string' ? item.modulo.trim().slice(0, 80) : '';
+            const total = Number.isFinite(Number(item.total)) ? Math.max(0, Math.round(Number(item.total))) : 0;
+            const tutores = typeof item.tutores === 'string' ? item.tutores.trim().slice(0, 140) : '';
+            const janela = typeof item.janela === 'string' ? item.janela.trim().slice(0, 140) : '';
+            if (modulo) saida.push({ modulo, total, tutores, janela });
+        }
+        return saida.length > 0 ? Object.freeze(saida) : null;
+    }
+
+    function sanitizarDiaEfetivo(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+        const saida = criarMapaNulo();
+        const chaves = Object.keys(obj);
+        for (let i = 0; i < chaves.length && i < LIMITE_TURMAS_LISTA; i++) {
+            const k = chaves[i];
+            if (!temChavePropria(obj, k)) continue;
+            const norm = normalizarCodigoTurma(k);
+            const dia = parseInt(obj[k], 10);
+            if (norm && !CHAVES_PROIBIDAS.has(norm) && Number.isInteger(dia) && dia >= 0 && dia <= 6) {
+                saida[norm] = dia;
+            }
+        }
+        return Object.freeze(saida);
+    }
+
+    function sanitizarSubstituicoes(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+        const saida = criarMapaNulo();
+        const chaves = Object.keys(obj);
+        for (let i = 0; i < chaves.length && i < LIMITE_TUTORES_PERS; i++) {
+            const k = chaves[i];
+            if (!temChavePropria(obj, k)) continue;
+            const nome = typeof k === 'string' ? k.trim() : '';
+            if (!nomeInstrutorSeguro(nome) || !Array.isArray(obj[k])) continue;
+            const lista = [];
+            const vistos = new Set();
+            for (let j = 0; j < obj[k].length && lista.length < LIMITE_TUTORES_PERS; j++) {
+                const sub = typeof obj[k][j] === 'string' ? obj[k][j].trim() : '';
+                if (nomeInstrutorSeguro(sub) && sub !== nome && !vistos.has(sub)) {
+                    vistos.add(sub);
+                    lista.push(sub);
+                }
+            }
+            saida[nome] = lista;
+        }
+        return Object.freeze(saida);
+    }
+
+    function compararVersoes(v1, v2) {
+        if (typeof v1 !== 'string' || typeof v2 !== 'string') return null;
+        if (!REGEX_VERSAO_SEGURA.test(v1.trim()) || !REGEX_VERSAO_SEGURA.test(v2.trim())) return null;
+        const p1 = v1.trim().split('.').map(n => parseInt(n, 10));
+        const p2 = v2.trim().split('.').map(n => parseInt(n, 10));
+        const len = Math.max(p1.length, p2.length);
+        for (let i = 0; i < len; i++) {
+            const a = p1[i] || 0, b = p2[i] || 0;
+            if (a > b) return 1;
+            if (a < b) return -1;
+        }
+        return 0;
+    }
+
+    const getInstrutorAtivo = () => {
+        const salvo = lerStorageSeguro('dema_instrutor_ativo');
+        return (salvo && instrutorValido(salvo)) ? salvo : 'TODAS';
+    };
+
+    const CHAVE_PAINEL_MINIMIZADO = 'dema_painel_minimizado';
+
+    function obterEstadoPainelMinimizado() {
+        return lerStorageSeguro(CHAVE_PAINEL_MINIMIZADO) === '1';
+    }
+
+    function salvarEstadoPainelMinimizado(minimizado) {
+        salvarStorageSeguro(CHAVE_PAINEL_MINIMIZADO, minimizado ? '1' : '0');
+    }
+
+    const NOMES_DIAS = Object.freeze(criarMapaNulo({
+        2: '2ª Feira (.2M/.2V)',
+        3: '3ª Feira (.3M/.3V)',
+        4: '4ª Feira (.4M/.4V)',
+        5: '5ª Feira (.5M/.5V)',
+        6: '6ª Feira (.6M/.6V)'
+    }));
+
+    function obterCodigoDiaDeData(dataObj) {
+        if (!(dataObj instanceof Date) || Number.isNaN(dataObj.getTime())) return 2;
+        const diaSem = dataObj.getDay();
+        if (diaSem >= 1 && diaSem <= 5) return diaSem + 1;
+        return 2;
+    }
+
+    let aoAlterarPreferenciasManuais = null;
+
+    function marcarPrefsAlteradas() {
+        salvarStorageSeguro('dema_prefs_updated_at', String(Date.now()));
+        if (typeof aoAlterarPreferenciasManuais === 'function') {
+            try { aoAlterarPreferenciasManuais(); } catch (e) {}
+        }
+    }
+
+    function lerDeltasSalvos(nome) {
+        if (!nomeInstrutorSeguro(nome)) return null;
+        const raw = lerStorageSeguro('dema_deltas_' + nome);
+        if (!raw || raw.length > 100000) return null;
+        try {
+            const obj = JSON.parse(raw);
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+            return {
+                adicionadas: sanitizarListaTurmas(Array.isArray(obj.adicionadas) ? obj.adicionadas : []),
+                removidas: sanitizarListaTurmas(Array.isArray(obj.removidas) ? obj.removidas : [])
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function gravarDeltas(nome, adicionadas, removidas) {
+        salvarStorageSeguro('dema_deltas_' + nome, JSON.stringify({
+            adicionadas: sanitizarListaTurmas(adicionadas),
+            removidas: sanitizarListaTurmas(removidas)
+        }));
+    }
+
+    function recalcularComBaseEDeltas(base, deltas) {
+        const listaBase = Array.isArray(base) ? base : [];
+        if (!deltas) return listaBase.slice();
+        const setRem = new Set((deltas.removidas || []).map(normalizarCodigoTurma));
+        const resultado = [];
+        const vistos = new Set();
+
+        for (let i = 0; i < listaBase.length; i++) {
+            const cod = listaBase[i];
+            const norm = normalizarCodigoTurma(cod);
+            if (norm && !setRem.has(norm) && !vistos.has(norm)) {
+                vistos.add(norm);
+                resultado.push(cod);
+            }
+        }
+        const adds = Array.isArray(deltas.adicionadas) ? deltas.adicionadas : [];
+        for (let i = 0; i < adds.length; i++) {
+            const cod = adds[i];
+            const norm = normalizarCodigoTurma(cod);
+            if (norm && !vistos.has(norm)) {
+                vistos.add(norm);
+                resultado.push(cod);
+            }
+        }
+        return resultado;
+    }
+
+    function garantirDeltasInicializadosParaPadrao(nome) {
+        const existente = lerDeltasSalvos(nome);
+        if (existente) return existente;
+
+        const base = temChavePropria(INSTRUTORES_PADRAO, nome) ? INSTRUTORES_PADRAO[nome] : [];
+        const salvas = lerStorageSeguro('dema_lista_' + nome);
+        if (salvas !== null) {
+            try {
+                const parsedJson = JSON.parse(salvas);
+                if (Array.isArray(parsedJson)) {
+                    const listaAtual = sanitizarListaTurmas(parsedJson);
+                    const setBase = new Set(base.map(normalizarCodigoTurma));
+                    const setAtual = new Set(listaAtual.map(normalizarCodigoTurma));
+                    return {
+                        adicionadas: listaAtual.filter(c => !setBase.has(normalizarCodigoTurma(c))),
+                        removidas: base.filter(c => !setAtual.has(normalizarCodigoTurma(c)))
+                    };
+                }
+            } catch (e) {}
+        }
+        return { adicionadas: [], removidas: [] };
+    }
+
+    function obterTurmasDoInstrutor(chave) {
+        if (!instrutorValido(chave)) return [];
+        if (temChavePropria(INSTRUTORES_PADRAO, chave)) {
+            const deltas = lerDeltasSalvos(chave);
+            if (deltas) {
+                return recalcularComBaseEDeltas(INSTRUTORES_PADRAO[chave], deltas);
+            }
+        }
+        const salvas = lerStorageSeguro('dema_lista_' + chave);
+        if (salvas !== null) {
+            try {
+                const parsedJson = JSON.parse(salvas);
+                if (Array.isArray(parsedJson)) {
+                    return sanitizarListaTurmas(parsedJson);
+                }
+            } catch (e) {}
+        }
+        return temChavePropria(INSTRUTORES_PADRAO, chave) ? INSTRUTORES_PADRAO[chave] : [];
+    }
+
+    function adicionarTurmasAoInstrutor(nome, textoOuLista) {
+        if (!instrutorValido(nome)) return { sucesso: false, erro: 'Tutor inválido.' };
+        const novas = sanitizarListaTurmas(textoOuLista);
+        if (novas.length === 0) {
+            return { sucesso: false, erro: 'Nenhum código de turma válido encontrado.' };
+        }
+
+        if (temChavePropria(INSTRUTORES_PADRAO, nome)) {
+            const deltas = garantirDeltasInicializadosParaPadrao(nome);
+            const base = INSTRUTORES_PADRAO[nome];
+            const setBase = new Set(base.map(normalizarCodigoTurma));
+            const setAdd = new Set(deltas.adicionadas.map(normalizarCodigoTurma));
+            let qtdAdicionadas = 0;
+
+            for (let i = 0; i < novas.length; i++) {
+                const cod = novas[i];
+                const norm = normalizarCodigoTurma(cod);
+                const idxRem = deltas.removidas.findIndex(r => normalizarCodigoTurma(r) === norm);
+                if (idxRem !== -1) {
+                    deltas.removidas.splice(idxRem, 1);
+                    qtdAdicionadas++;
+                } else if (!setBase.has(norm) && !setAdd.has(norm)) {
+                    deltas.adicionadas.push(cod);
+                    setAdd.add(norm);
+                    qtdAdicionadas++;
+                }
+            }
+
+            gravarDeltas(nome, deltas.adicionadas, deltas.removidas);
+            const efetivas = recalcularComBaseEDeltas(base, deltas);
+            salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(efetivas));
+            const modificados = new Set(obterTutoresModificados());
+            modificados.add(nome);
+            salvarStorageSeguro('dema_tutores_modificados', JSON.stringify(Array.from(modificados)));
+            marcarPrefsAlteradas();
+            return { sucesso: true, qtdAdicionadas, total: efetivas.length };
+        }
+
+        const atuais = obterTurmasDoInstrutor(nome);
+        const vistos = new Set(atuais.map(normalizarCodigoTurma));
+        let qtdAdicionadas = 0;
+        for (let i = 0; i < novas.length; i++) {
+            const cod = novas[i];
+            const norm = normalizarCodigoTurma(cod);
+            if (!vistos.has(norm)) {
+                vistos.add(norm);
+                atuais.push(cod);
+                qtdAdicionadas++;
+            }
+        }
+        salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(atuais));
+        marcarPrefsAlteradas();
+        return { sucesso: true, qtdAdicionadas, total: atuais.length };
+    }
+
+    function removerTurmaDoInstrutor(nome, codigoAlvo) {
+        if (!instrutorValido(nome)) return { sucesso: false };
+        const normAlvo = normalizarCodigoTurma(codigoAlvo);
+        if (!normAlvo) return { sucesso: false };
+
+        if (temChavePropria(INSTRUTORES_PADRAO, nome)) {
+            const deltas = garantirDeltasInicializadosParaPadrao(nome);
+            const base = INSTRUTORES_PADRAO[nome];
+            const setBase = new Set(base.map(normalizarCodigoTurma));
+
+            deltas.adicionadas = deltas.adicionadas.filter(c => normalizarCodigoTurma(c) !== normAlvo);
+            if (setBase.has(normAlvo) && !deltas.removidas.some(c => normalizarCodigoTurma(c) === normAlvo)) {
+                deltas.removidas.push(codigoAlvo);
+            }
+
+            gravarDeltas(nome, deltas.adicionadas, deltas.removidas);
+            const efetivas = recalcularComBaseEDeltas(base, deltas);
+            salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(efetivas));
+            const modificados = new Set(obterTutoresModificados());
+            modificados.add(nome);
+            salvarStorageSeguro('dema_tutores_modificados', JSON.stringify(Array.from(modificados)));
+            marcarPrefsAlteradas();
+            return { sucesso: true, total: efetivas.length };
+        }
+
+        const filtradas = obterTurmasDoInstrutor(nome).filter(c => normalizarCodigoTurma(c) !== normAlvo);
+        salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(filtradas));
+        marcarPrefsAlteradas();
+        return { sucesso: true, total: filtradas.length };
+    }
+
+    function salvarTurmasDoInstrutor(nome, listaTurmas) {
+        if (!instrutorValido(nome)) return false;
+        const limpas = sanitizarListaTurmas(listaTurmas) || [];
+        salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(limpas));
+
+        if (temChavePropria(INSTRUTORES_PADRAO, nome)) {
+            const base = INSTRUTORES_PADRAO[nome] || [];
+            const setBase = new Set(base.map(normalizarCodigoTurma));
+            const setLimpas = new Set(limpas.map(normalizarCodigoTurma));
+            const adicionadas = limpas.filter(c => !setBase.has(normalizarCodigoTurma(c)));
+            const removidas = base.filter(c => !setLimpas.has(normalizarCodigoTurma(c)));
+            gravarDeltas(nome, adicionadas, removidas);
+
+            const modificados = new Set(obterTutoresModificados());
+            modificados.add(nome);
+            salvarStorageSeguro('dema_tutores_modificados', JSON.stringify(Array.from(modificados)));
+        }
+        marcarPrefsAlteradas();
+        return true;
+    }
+
+    function restaurarPadraoInstrutor(nome) {
+        if (!temChavePropria(INSTRUTORES_PADRAO, nome)) return false;
+        removerStorageSeguro('dema_lista_' + nome);
+        removerStorageSeguro('dema_deltas_' + nome);
+        const modificados = new Set(obterTutoresModificados());
+        modificados.delete(nome);
+        salvarStorageSeguro('dema_tutores_modificados', JSON.stringify(Array.from(modificados)));
+        marcarPrefsAlteradas();
+        return true;
+    }
+
+    function cadastrarNovoTutor(nomeBruto, listaTurmas) {
+        if (typeof nomeBruto !== 'string') return { sucesso: false, erro: 'Nome inválido.' };
+        const nome = nomeBruto.trim();
+        if (!nomeInstrutorSeguro(nome)) {
+            return { sucesso: false, erro: 'Nome inválido. Use apenas letras, espaços, pontos ou hífens (2 a 40 caracteres).' };
+        }
+        const nomeLower = nome.toLowerCase();
+        if (Object.keys(INSTRUTORES_PADRAO).some(k => k.toLowerCase() === nomeLower)) {
+            return { sucesso: false, erro: `O tutor "${nome}" já existe na lista padrão.` };
+        }
+        const personalizados = obterTutoresPersonalizados();
+        if (personalizados.some(k => k.toLowerCase() === nomeLower)) {
+            return { sucesso: false, erro: `O tutor "${nome}" já está cadastrado.` };
+        }
+        if (personalizados.length >= LIMITE_TUTORES_PERS) {
+            return { sucesso: false, erro: `Limite máximo de ${LIMITE_TUTORES_PERS} tutores personalizados atingido.` };
+        }
+
+        const textoBruto = typeof listaTurmas === 'string' ? listaTurmas.trim() : '';
+        const limpas = sanitizarListaTurmas(listaTurmas) || [];
+        if (textoBruto.length > 0 && limpas.length === 0) {
+            return { sucesso: false, erro: 'Nenhum código de turma válido encontrado no texto informado.' };
+        }
+        personalizados.push(nome);
+        salvarStorageSeguro('dema_tutores_personalizados', JSON.stringify(personalizados));
+        salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(limpas));
+        marcarPrefsAlteradas();
+        return { sucesso: true, nome, qtdTurmas: limpas.length };
+    }
+
+    function excluirTutorPersonalizado(nome) {
+        const personalizados = obterTutoresPersonalizados();
+        const idx = personalizados.indexOf(nome);
+        if (idx === -1) return false;
+        personalizados.splice(idx, 1);
+        salvarStorageSeguro('dema_tutores_personalizados', JSON.stringify(personalizados));
+        removerStorageSeguro('dema_lista_' + nome);
+        removerStorageSeguro('dema_deltas_' + nome);
+
+        if (getInstrutorAtivo() === nome) {
+            salvarStorageSeguro('dema_instrutor_ativo', 'TODAS');
+        }
+        marcarPrefsAlteradas();
+        return true;
+    }
+
+    function exportarPreferenciasManuais() {
+        const updatedAt = parseInt(lerStorageSeguro('dema_prefs_updated_at') || '0', 10) || Date.now();
+        const instrutorAtivo = getInstrutorAtivo();
+        const tutoresPersonalizados = obterTutoresPersonalizados();
+        const tutoresModificados = obterTutoresModificados();
+        const listas = Object.create(null);
+        const deltas = Object.create(null);
+
+        const todos = new Set([...tutoresPersonalizados, ...tutoresModificados, ...Object.keys(INSTRUTORES_PADRAO)]);
+        todos.forEach(nome => {
+            if (!nomeInstrutorSeguro(nome)) return;
+            const rawLista = lerStorageSeguro('dema_lista_' + nome);
+            if (rawLista !== null) {
+                try {
+                    const p = JSON.parse(rawLista);
+                    if (Array.isArray(p)) listas[nome] = sanitizarListaTurmas(p);
+                } catch (e) {}
+            }
+            const d = lerDeltasSalvos(nome);
+            if (d) deltas[nome] = d;
+        });
+
+        return {
+            updatedAt,
+            instrutorAtivo,
+            painelMinimizado: obterEstadoPainelMinimizado(),
+            tutoresPersonalizados,
+            tutoresModificados,
+            listas,
+            deltas
+        };
+    }
+
+    function aplicarPreferenciasManuaisRecebidas(prefs) {
+        if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) return false;
+        const remotoTs = (typeof prefs.updatedAt === 'number' && Number.isFinite(prefs.updatedAt)) ? prefs.updatedAt : 0;
+        const localTs = parseInt(lerStorageSeguro('dema_prefs_updated_at') || '0', 10) || 0;
+
+        const persLocais = obterTutoresPersonalizados();
+        const modLocais = obterTutoresModificados();
+        const temDadosLocais = persLocais.length > 0 || modLocais.length > 0 || localTs > 0;
+
+        if (temDadosLocais && localTs >= remotoTs) {
+            return false;
+        }
+
+        // Limpa chaves de listas/deltas antigas antes de restaurar estado autoritativo
+        try {
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+                const k = localStorage.key(i);
+                if (k && (k.startsWith('dema_lista_') || k.startsWith('dema_deltas_'))) {
+                    removerStorageSeguro(k);
+                }
+            }
+        } catch (e) {}
+
+        if (Array.isArray(prefs.tutoresPersonalizados)) {
+            const limpos = prefs.tutoresPersonalizados.filter(nomeInstrutorSeguro).slice(0, LIMITE_TUTORES_PERS);
+            salvarStorageSeguro('dema_tutores_personalizados', JSON.stringify(Array.from(new Set(limpos))));
+        }
+        if (Array.isArray(prefs.tutoresModificados)) {
+            const limpos = prefs.tutoresModificados.filter(nomeInstrutorSeguro).slice(0, LIMITE_TUTORES_PERS);
+            salvarStorageSeguro('dema_tutores_modificados', JSON.stringify(Array.from(new Set(limpos))));
+        }
+        if (prefs.listas && typeof prefs.listas === 'object') {
+            Object.keys(prefs.listas).forEach(nome => {
+                if (temChavePropria(prefs.listas, nome) && nomeInstrutorSeguro(nome) && Array.isArray(prefs.listas[nome])) {
+                    salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(sanitizarListaTurmas(prefs.listas[nome])));
+                }
+            });
+        }
+        if (prefs.deltas && typeof prefs.deltas === 'object') {
+            Object.keys(prefs.deltas).forEach(nome => {
+                if (temChavePropria(prefs.deltas, nome) && nomeInstrutorSeguro(nome)) {
+                    const d = prefs.deltas[nome];
+                    if (d && typeof d === 'object') {
+                        gravarDeltas(
+                            nome,
+                            Array.isArray(d.adicionadas) ? d.adicionadas : [],
+                            Array.isArray(d.removidas) ? d.removidas : []
+                        );
+                    }
+                }
+            });
+        }
+        if (typeof prefs.instrutorAtivo === 'string' && (prefs.instrutorAtivo === 'TODAS' || instrutorValido(prefs.instrutorAtivo))) {
+            salvarStorageSeguro('dema_instrutor_ativo', prefs.instrutorAtivo);
+        }
+        if (typeof prefs.painelMinimizado === 'boolean') {
+            salvarEstadoPainelMinimizado(prefs.painelMinimizado);
+        }
+        salvarStorageSeguro('dema_prefs_updated_at', String(remotoTs || Date.now()));
+        return true;
+    }
+
+    function obterSetNormalizadoDoInstrutor(chave) {
+        const lista = obterTurmasDoInstrutor(chave);
+        return new Set(lista.map(normalizarCodigoTurma));
+    }
+
+    function extrairCodigosDeTexto(texto) {
+        if (!texto) return [];
+        const str = String(texto);
+        const matches = str.match(REGEX_EXTRATOR_CODIGOS) || [];
+        const vistos = new Set(matches);
+        const tokens = str.split(/[\s,;()[\]|]+/);
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i];
+            if (tok && tok.length <= 64 && !tok.includes('@') && !tok.includes('/') && REGEX_VALIDADOR_CODIGO_GENERICO.test(tok) && !vistos.has(tok)) {
+                vistos.add(tok);
+                matches.push(tok);
+            }
+        }
+        return matches;
+    }
+
+    function obterTextoLinhaParticipante(tr) {
+        if (!tr) return '';
+        const celulas = tr.querySelectorAll('th, td');
+        if (celulas.length > 0) {
+            return Array.from(celulas)
+                .map(c => (c.textContent || '').trim())
+                .filter(Boolean)
+                .join(' | ');
+        }
+        return (tr.innerText || tr.textContent || '');
+    }
+
+    function obterDiaEfetivoDaTurma(codNorm) {
+        if (temChavePropria(DIA_EFETIVO_POR_TURMA, codNorm)) {
+            return DIA_EFETIVO_POR_TURMA[codNorm];
+        }
+        const matchDig = codNorm.match(/\.(\d+)[MV]\./i);
+        if (matchDig) {
+            return parseInt(matchDig[1], 10);
+        }
+        return 0;
+    }
+
+    // Resolve o conjunto de turmas aplicável à sala atual (titular ou substituição)
+    function resolverContextoInstrutorNaSala(textosDisponiveis) {
+        const instrutor = getInstrutorAtivo();
+        if (instrutor === 'TODAS') {
+            return { setAtivo: null, instrutorEfetivo: 'TODAS', substitutoDe: null };
+        }
+        const setTitular = obterSetNormalizadoDoInstrutor(instrutor);
+        if (!Array.isArray(textosDisponiveis) || textosDisponiveis.length === 0) {
+            return { setAtivo: setTitular, instrutorEfetivo: instrutor, substitutoDe: null };
+        }
+
+        const codigosNaSala = new Set();
+        for (let i = 0; i < textosDisponiveis.length; i++) {
+            const extraidos = extrairCodigosDeTexto(textosDisponiveis[i]);
+            for (let j = 0; j < extraidos.length; j++) {
+                codigosNaSala.add(normalizarCodigoTurma(extraidos[j]));
+            }
+        }
+
+        // Se o instrutor possui ao menos uma turma na sala atual, usa estritamente suas turmas
+        for (const cod of codigosNaSala) {
+            if (setTitular.has(cod)) {
+                return { setAtivo: setTitular, instrutorEfetivo: instrutor, substitutoDe: null };
+            }
+        }
+
+        // Caso não possua nenhuma turma titular na sala, verifica substituição de janela se houver mapeamento
+        const candidatosSubst = temChavePropria(SUBSTITUICOES_JANELA, instrutor) ? SUBSTITUICOES_JANELA[instrutor] : [];
+        for (const titularSubstituido of candidatosSubst) {
+            const setCandidato = obterSetNormalizadoDoInstrutor(titularSubstituido);
+            for (const cod of codigosNaSala) {
+                if (setCandidato.has(cod)) {
+                    return { setAtivo: setCandidato, instrutorEfetivo: titularSubstituido, substitutoDe: titularSubstituido };
+                }
+            }
+        }
+
+        return { setAtivo: setTitular, instrutorEfetivo: instrutor, substitutoDe: null };
+    }
+
+    function correspondeAoFiltro(texto, regexTurno, codigoDiaAlvo = null, considerarDiaSemana = true, setInstrutorOverride = undefined) {
+        const codigosNaLinha = extrairCodigosDeTexto(texto);
+        if (codigosNaLinha.length === 0) return false;
+
+        let setInstrutor = setInstrutorOverride;
+        if (setInstrutor === undefined) {
+            const instrutor = getInstrutorAtivo();
+            setInstrutor = instrutor !== 'TODAS' ? obterSetNormalizadoDoInstrutor(instrutor) : null;
+        }
+
+        return codigosNaLinha.some(codBruto => {
+            if (!regexTurno.test(codBruto)) return false;
+
+            const codNorm = normalizarCodigoTurma(codBruto);
+            if (setInstrutor !== null && !setInstrutor.has(codNorm)) {
+                return false;
+            }
+
+            if (considerarDiaSemana && typeof codigoDiaAlvo === 'number' && codigoDiaAlvo >= 2 && codigoDiaAlvo <= 6) {
+                const digitoTurma = obterDiaEfetivoDaTurma(codNorm);
+                if (digitoTurma >= 2 && digitoTurma <= 6 && digitoTurma !== codigoDiaAlvo) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    }
+
+    function verificarSeEhPeNaEstrada() {
+        let texto = '';
+        const camposNome = ['#id_name_value', '#id_name', 'input[name="name"]', 'input[name="name[value]"]'];
+        for (const sel of camposNome) {
+            const el = document.querySelector(sel);
+            if (el && typeof el.value === 'string' && el.value.trim()) {
+                texto += ' ' + el.value.trim();
+            } else if (el && typeof el.textContent === 'string' && el.textContent.trim()) {
+                texto += ' ' + el.textContent.trim();
+            }
+        }
+        const trilha = Array.from(document.querySelectorAll('.breadcrumb li, #page-navbar a, .breadcrumb-item, h2, .page-header-headings h1'))
+            .map(el => (el && el.textContent ? el.textContent.trim() : '')).join(' | ');
+        return /p[eé]\s+na\s+estrada/i.test(`${texto} | ${trilha}`);
+    }
+
+    // =========================================================================
+    // MOTOR DE DADOS DO GRÁFICO DE ANÁLISE AUTOMÁTICO (SALA ATUAL + EQUIPE)
+    // =========================================================================
+    function coletarDadosAnalise() {
+        const textosFonte = [];
+        let tipoFonte = 'Geral (Planilha Bojador)';
+
+        const linhasPart = document.querySelectorAll('table#participants tbody tr');
+        if (linhasPart.length > 0) {
+            const linhasComParticipante = Array.from(linhasPart).filter(tr => !tr.classList.contains('emptyrow') && tr.querySelector('input[type="checkbox"]'));
+            const linhasAlvo = linhasComParticipante.length > 0 ? linhasComParticipante : Array.from(linhasPart);
+            tipoFonte = `Participantes da Sala (${linhasAlvo.length} linhas)`;
+            linhasAlvo.forEach(tr => {
+                const txt = obterTextoLinhaParticipante(tr);
+                if (txt.trim()) textosFonte.push(txt);
+            });
+        } else {
+            const selGrupo = document.querySelector('.availability_group select');
+            if (selGrupo && selGrupo.options.length > 0) {
+                tipoFonte = 'Grupos Disponíveis na Sala';
+                Array.from(selGrupo.options).forEach(op => {
+                    if (op.value && op.value !== 'choose' && op.text) textosFonte.push(op.text);
+                });
+            }
+        }
+
+        let manhaSala = 0, tardeSala = 0;
+        const porDiaSala = criarMapaNulo({ 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+        const porInstrutorSala = Object.create(null);
+        const setsPorInstrutor = Object.create(null);
+        const todosInstrutores = obterTodosNomesInstrutores();
+
+        todosInstrutores.forEach(nome => {
+            porInstrutorSala[nome] = { total: 0, m: 0, v: 0 };
+            setsPorInstrutor[nome] = obterSetNormalizadoDoInstrutor(nome);
+        });
+
+        textosFonte.forEach(txt => {
+            const cods = extrairCodigosDeTexto(txt);
+            if (cods.length === 0) return;
+
+            const codsUnicosNorm = [];
+            const vistosLinha = new Set();
+            for (const c of cods) {
+                const norm = normalizarCodigoTurma(c);
+                if (norm && !vistosLinha.has(norm)) {
+                    vistosLinha.add(norm);
+                    codsUnicosNorm.push(norm);
+                }
+            }
+            if (codsUnicosNorm.length === 0) return;
+
+            const temM = codsUnicosNorm.some(c => REGEX_MANHA.test(c));
+            const temV = codsUnicosNorm.some(c => REGEX_TARDE.test(c));
+            if (temM) manhaSala++;
+            if (temV) tardeSala++;
+
+            const diasLinha = new Set();
+            codsUnicosNorm.forEach(cNorm => {
+                const diaEf = obterDiaEfetivoDaTurma(cNorm);
+                if (diaEf >= 2 && diaEf <= 6) diasLinha.add(diaEf);
+                else if (diaEf === 0) diasLinha.add(0);
+                else diasLinha.add(1);
+            });
+            diasLinha.forEach(d => { porDiaSala[d]++; });
+
+            todosInstrutores.forEach(nome => {
+                const setInst = setsPorInstrutor[nome];
+                const codsDoInstrutor = codsUnicosNorm.filter(c => setInst.has(c));
+                if (codsDoInstrutor.length > 0) {
+                    porInstrutorSala[nome].total++;
+                    if (codsDoInstrutor.some(c => REGEX_MANHA.test(c))) porInstrutorSala[nome].m++;
+                    if (codsDoInstrutor.some(c => REGEX_TARDE.test(c))) porInstrutorSala[nome].v++;
+                }
+            });
+        });
+
+        const resumoInstrutoresPlanilha = todosInstrutores.map(nome => {
+            const lista = obterTurmasDoInstrutor(nome);
+            const ehPers = ehTutorPersonalizado(nome);
+            let m = 0, v = 0;
+            lista.forEach(c => {
+                if (REGEX_MANHA.test(c)) m++;
+                else if (REGEX_TARDE.test(c)) v++;
+            });
+            return {
+                nome,
+                ehPersonalizado: ehPers,
+                total: lista.length,
+                m,
+                v,
+                naSala: porInstrutorSala[nome] ? porInstrutorSala[nome].total : 0,
+                naSalaM: porInstrutorSala[nome] ? porInstrutorSala[nome].m : 0,
+                naSalaV: porInstrutorSala[nome] ? porInstrutorSala[nome].v : 0
+            };
+        });
+
+        return {
+            tipoFonte,
+            temDadosSala: (manhaSala + tardeSala) > 0,
+            manhaSala,
+            tardeSala,
+            totalSala: manhaSala + tardeSala,
+            porDiaSala,
+            resumoInstrutoresPlanilha
+        };
+    }
+
+
+    // =========================================================================
+    // MOTOR DE AUDITORIA AUTOMÁTICA — ENCONTROS 100% PANDA vs. NÃO 100% PANDA
+    // Escopo: Todos os blocos do Encontro | Ignora áudios puros (conta apenas formato de vídeo)
+    // =========================================================================
+    const CHAVE_STORAGE_AUDITORIA_PANDA = 'dema_auditoria_sem_panda_v5';
+    const REGEX_TEXTO_LINK_GENERICO = /^(acessar|entrar|abrir|ver|ver\s+mais|ir|iniciar|clique\s+aqui|saiba\s+mais|assistir|continuar|curso|encontro|atividade|\s*)$/i;
+    const REGEX_EXTENSAO_AUDIO_PURO = /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|wma|amr|mid|midi|mpeg|mpga|weba|aiff|caf)(\?|#|$)/i;
+    const REGEX_EXTENSAO_FORMATO_VIDEO = /\.(mp4|m3u8|webm|mov|m4v|ogv|avi|mkv)(\?|#|$)/i;
+
+    // Limpa caches antigos de versões anteriores para nunca misturar resultados antigos
+    ['dema_auditoria_panda_v1', 'dema_auditoria_panda_v2', 'dema_auditoria_panda_v3', 'dema_auditoria_sem_panda_v4'].forEach(k => removerStorageSeguro(k));
+
+    function carregarHistoricoAuditoriaPanda() {
+        const raw = lerStorageSeguro(CHAVE_STORAGE_AUDITORIA_PANDA);
+        if (!raw) return [];
+        try {
+            const arr = JSON.parse(raw);
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function salvarHistoricoAuditoriaPanda(lista) {
+        if (!Array.isArray(lista)) return;
+        salvarStorageSeguro(CHAVE_STORAGE_AUDITORIA_PANDA, JSON.stringify(lista.slice(0, 2500)));
+    }
+
+    function limparTextoMoodle(el) {
+        if (!el) return '';
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll('.accesshide, .sr-only, .visually-hidden, script, style').forEach(n => n.remove());
+        return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+
+    function obterTituloElementoComFallback(el) {
+        if (!el) return '';
+        let txt = limparTextoMoodle(el);
+        if (!txt || REGEX_TEXTO_LINK_GENERICO.test(txt)) {
+            const attrTitle = (el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-sectionname') || '').trim();
+            if (attrTitle && !REGEX_TEXTO_LINK_GENERICO.test(attrTitle)) txt = attrTitle;
+        }
+        if (!txt || REGEX_TEXTO_LINK_GENERICO.test(txt)) {
+            const img = el.querySelector('img[alt], img[title]');
+            if (img) {
+                const alt = (img.getAttribute('alt') || img.getAttribute('title') || '').trim();
+                if (alt && !REGEX_TEXTO_LINK_GENERICO.test(alt)) txt = alt;
+            }
+        }
+        if (!txt || REGEX_TEXTO_LINK_GENERICO.test(txt)) {
+            const cardPai = el.closest('.coursebox, .card, .dashboard-card, .tile, .grid-section, li.activity, .activity-item, .course-section, li.section, tr, .accordion-item');
+            if (cardPai) {
+                const h = cardPai.querySelector('.coursename, .card-title, .sectionname, .section-title, .instancename, .tile-title, h1, h2, h3, h4, h5, strong');
+                if (h && h !== el) {
+                    const hTxt = limparTextoMoodle(h);
+                    if (hTxt && !REGEX_TEXTO_LINK_GENERICO.test(hTxt)) txt = hTxt;
+                }
+            }
+        }
+        return txt.replace(/\s+/g, ' ').trim();
+    }
+
+    function obterTituloDocumentoMoodle(doc) {
+        if (!doc) return '';
+        const seletores = [
+            '.page-header-headings h1',
+            '#page-header h1',
+            'header h1',
+            '#region-main h1',
+            '#region-main h2'
+        ];
+        for (const sel of seletores) {
+            const el = doc.querySelector(sel);
+            if (el) {
+                const t = limparTextoMoodle(el);
+                if (t) return t;
+            }
+        }
+        return (doc.title || '')
+            .replace(/\s*[|–—-]\s*Dem[aà]\s*Digital.*$/i, '')
+            .replace(/^Curso:\s*/i, '')
+            .trim();
+    }
+
+    function extrairTrilhaBreadcrumb(doc) {
+        if (!doc) return [];
+        const itens = Array.from(doc.querySelectorAll('.breadcrumb li, #page-navbar a, .breadcrumb-item'));
+        const saida = [];
+        const vistos = new Set();
+        itens.forEach(el => {
+            const t = limparTextoMoodle(el);
+            if (t && !/^(p[aá]gina\s+inicial|painel|meus\s+cursos|cursos|home|dashboard)$/i.test(t) && !vistos.has(t)) {
+                vistos.add(t);
+                saida.push(t);
+            }
+        });
+        return saida;
+    }
+
+    function normalizarUrlMoodle(href, baseUrl) {
+        if (!href) return '';
+        const limpo = String(href).trim();
+        if (!limpo || limpo.startsWith('javascript:') || limpo.startsWith('mailto:') || limpo.startsWith('tel:') || limpo === '#') {
+            return '';
+        }
+        try {
+            const u = new URL(limpo, baseUrl || window.location.href);
+            if (u.origin !== window.location.origin) return '';
+            u.hash = '';
+            return u.href;
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function ehUrlPanda(urlLower) {
+        return (
+            urlLower.includes('pandavideo.com') ||
+            urlLower.includes('tv.pandavideo.com') ||
+            urlLower.includes('player-vz-') ||
+            urlLower.includes('b-vz-') ||
+            /vz-[a-z0-9-]+\.b-cdn\.net/i.test(urlLower) ||
+            urlLower.includes('b-cdn.net')
+        );
+    }
+
+    function gerarChaveUnicaVideo(v) {
+        if (!v) return '';
+        const idGenerico = !v.videoId || v.videoId === v.plataforma || v.videoId === 'Panda-Embed' || v.videoId === 'MP4' || v.videoId === 'Drive' || v.videoId === 'Stream';
+        return `${v.plataforma}:${idGenerico ? v.url : v.videoId}`;
+    }
+
+    // Verifica se um elemento ou atividade do Moodle está oculto para estudantes (ex: vídeo antigo substituído e ocultado)
+    function elementoEstaOcultoNoMoodle(el) {
+        if (!el || typeof el.closest !== 'function') return false;
+        const ancestralOculto = el.closest(
+            'li.section.hidden, .course-section.hidden, li.tile.hidden, ' +
+            'li.activity.dimmed, li.activity.ishidden, .activity-item.hiddenactivity, ' +
+            '.dimmed_text, [data-visible="0"]'
+        );
+        if (ancestralOculto) return true;
+        const itemAtiv = el.closest('li.activity, .activity-item');
+        if (itemAtiv) {
+            const badges = itemAtiv.querySelectorAll('.badge, .availabilityinfo, [data-region="visibility"]');
+            for (const b of badges) {
+                const txt = (b.textContent || '').toLowerCase();
+                if (txt.includes('oculto para estudantes') || txt.includes('hidden from students')) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Classifica mídias em formato de vídeo (Panda e Fora do Panda) e descarta áudios puros (.mp3, .wav, etc.)
+    // Formato oficial Panda: https://player-vz-985fb68b-fc9.tv.pandavideo.com.br/embed/?v=UUID
+    function classificarUrlMidiaVideo(urlBruta, origemTag = '', mimeType = '') {
+        if (!urlBruta || typeof urlBruta !== 'string') return null;
+        const urlLimpa = urlBruta
+            .replace(/&amp;/g, '&')
+            .replace(/[\\"'}\])>,;]+$/g, '')
+            .trim();
+        if (!urlLimpa || urlLimpa === 'about:blank' || urlLimpa.startsWith('javascript:') || urlLimpa.startsWith('data:')) {
+            return null;
+        }
+
+        const lower = urlLimpa.toLowerCase();
+        const mimeLower = String(mimeType || '').toLowerCase().trim();
+
+        // 1. PANDA VIDEO (ex: https://player-vz-985fb68b-fc9.tv.pandavideo.com.br/embed/?v=b395b6f9-f813-4777-847b-da91bf694cb1)
+        if (ehUrlPanda(lower)) {
+            let pandaId = '';
+            const mParamV = urlLimpa.match(/[?&]v=([a-f0-9-]{12,64})/i);
+            if (mParamV) {
+                pandaId = mParamV[1];
+            } else {
+                const mUuid = urlLimpa.match(/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i);
+                if (mUuid) pandaId = mUuid[1];
+            }
+            return {
+                ehPanda: true,
+                plataforma: 'Panda Video',
+                url: urlLimpa,
+                videoId: pandaId || 'Panda-Embed'
+            };
+        }
+
+        // 2. BLOQUEIO ESTRITO DE ÁUDIOS PUROS (.mp3, .wav, .ogg, .m4a, .aac, etc.), PLAYERS DE ÁUDIO E ARQUIVOS NÃO-VÍDEO (PDF, Imagens, Docs)
+        if (
+            REGEX_EXTENSAO_AUDIO_PURO.test(lower) ||
+            lower.includes('soundcloud.com') ||
+            lower.includes('open.spotify.com') ||
+            lower.includes('anchor.fm') ||
+            lower.includes('vocaroo.com') ||
+            lower.includes('podbean.com') ||
+            lower.includes('spreaker.com') ||
+            lower.includes('googletagmanager.com') ||
+            lower.includes('recaptcha') ||
+            lower.includes('doubleclick.net') ||
+            lower.includes('facebook.com/tr') ||
+            /\.(pdf|png|jpe?g|gif|svg|webp|docx?|xlsx?|pptx?|zip|rar|css|js|json|xml|vtt|srt|html?|php)(\?|#|$)/i.test(lower)
+        ) {
+            return null;
+        }
+        // Se o MIME type for audio/* e a URL não tiver extensão explícita de formato de vídeo (.mp4, .webm, .mov), é áudio puro -> ignora!
+        if (mimeLower.startsWith('audio/') && !REGEX_EXTENSAO_FORMATO_VIDEO.test(lower)) {
+            return null;
+        }
+
+        // 3. YOUTUBE (Vídeo fora do modelo Panda)
+        if (lower.includes('youtube.com/embed/') || lower.includes('youtube.com/watch') || lower.includes('youtu.be/') || lower.includes('youtube-nocookie.com/')) {
+            let ytId = '';
+            const mYt = urlLimpa.match(/(?:embed\/|v=|youtu\.be\/)([a-zA-Z0-9_-]{6,15})/);
+            if (mYt) ytId = mYt[1];
+            return {
+                ehPanda: false,
+                plataforma: 'YouTube',
+                url: urlLimpa,
+                videoId: ytId || 'YouTube'
+            };
+        }
+
+        // 4. VIMEO (Vídeo fora do modelo Panda)
+        if (lower.includes('vimeo.com/')) {
+            const mVim = urlLimpa.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+            return {
+                ehPanda: false,
+                plataforma: 'Vimeo',
+                url: urlLimpa,
+                videoId: mVim ? mVim[1] : 'Vimeo'
+            };
+        }
+
+        // 5. GOOGLE DRIVE (Embed de vídeo)
+        if (origemTag === 'iframe' && lower.includes('drive.google.com/file/') && lower.includes('/preview')) {
+            return {
+                ehPanda: false,
+                plataforma: 'Google Drive',
+                url: urlLimpa,
+                videoId: 'Drive'
+            };
+        }
+
+        // 6. MICROSOFT STREAM / SHAREPOINT VIDEO EMBED
+        if (lower.includes('microsoftstream.com') || (origemTag === 'iframe' && lower.includes('sharepoint.com') && lower.includes('embed'))) {
+            return {
+                ehPanda: false,
+                plataforma: 'Microsoft Stream',
+                url: urlLimpa,
+                videoId: 'Stream'
+            };
+        }
+
+        // 7. LOOM / DAILYMOTION / WISTIA / CANVA VÍDEO
+        if (lower.includes('loom.com/')) {
+            return { ehPanda: false, plataforma: 'Loom', url: urlLimpa, videoId: 'Loom' };
+        }
+        if (lower.includes('dailymotion.com/') || lower.includes('dai.ly/')) {
+            return { ehPanda: false, plataforma: 'Dailymotion', url: urlLimpa, videoId: 'Dailymotion' };
+        }
+        if (lower.includes('wistia.com/') || lower.includes('wistia.net/')) {
+            return { ehPanda: false, plataforma: 'Wistia', url: urlLimpa, videoId: 'Wistia' };
+        }
+        if (origemTag === 'iframe' && lower.includes('canva.com/') && lower.includes('watch')) {
+            return { ehPanda: false, plataforma: 'Canva Vídeo', url: urlLimpa, videoId: 'Canva' };
+        }
+
+        // 8. ARQUIVO EM FORMATO DE VÍDEO (.mp4, .m3u8, .webm, .mov, .m4v, .ogv) — inclui vídeo nativo ou áudio que esteja em formato de vídeo!
+        if (REGEX_EXTENSAO_FORMATO_VIDEO.test(lower) || (mimeLower.startsWith('video/') && (origemTag === 'video' || origemTag === 'videojs'))) {
+            return {
+                ehPanda: false,
+                plataforma: origemTag === 'audio-em-video' ? 'Áudio em Formato de Vídeo (MP4)' : 'Vídeo Nativo (MP4/Moodle)',
+                url: urlLimpa,
+                videoId: 'MP4'
+            };
+        }
+
+        return null;
+    }
+
+    function extrairVideosDeContainer(containerEl, baseUrl, nomeBlocoPadrao = '') {
+        if (!containerEl) return [];
+        const encontrados = [];
+        const chavesVistas = new Set();
+
+        function obterBlocoDoElemento(el) {
+            if (el && typeof el.closest === 'function') {
+                const sec = el.closest('li.section, .course-section, .delegated-section, .modtype_subsection, li.tile, [data-region="section"]');
+                if (sec) {
+                    const t = obterTituloProprioDaSecao(sec);
+                    if (t) return t;
+                }
+            }
+            return nomeBlocoPadrao || 'Bloco Geral';
+        }
+
+        function registrarUrlCandidata(urlCand, origemTag, mimeType = '', blocoNome = '', elOrigem = null) {
+            if (!urlCand) return false;
+            if (elOrigem && elementoEstaOcultoNoMoodle(elOrigem)) return false;
+            let resolvida = urlCand;
+            try {
+                resolvida = new URL(urlCand, baseUrl || window.location.href).href;
+            } catch (e) {}
+            const info = classificarUrlMidiaVideo(resolvida, origemTag, mimeType);
+            if (!info) return false;
+            const chave = gerarChaveUnicaVideo(info);
+            if (!chavesVistas.has(chave)) {
+                chavesVistas.add(chave);
+                encontrados.push({
+                    ...info,
+                    origemTag,
+                    bloco: (blocoNome || nomeBlocoPadrao || 'Bloco Geral').trim()
+                });
+                return true;
+            }
+            return false;
+        }
+
+        // 1. Iframes, embeds e objects (captura players Panda tv.pandavideo.com.br e players fora do Panda)
+        containerEl.querySelectorAll('iframe, embed, object').forEach(el => {
+            if (elementoEstaOcultoNoMoodle(el)) return;
+            const blocoEl = obterBlocoDoElemento(el);
+            const candidatos = [
+                el.getAttribute('src'),
+                el.getAttribute('data-src'),
+                el.getAttribute('data-lazy-src'),
+                el.getAttribute('data-url'),
+                el.getAttribute('data')
+            ];
+            candidatos.forEach(c => registrarUrlCandidata(c, 'iframe', '', blocoEl, el));
+        });
+
+        // 2. Tags <video> (1 registro por player <video>, ignorando animações mudas decorativas e players de áudio puro)
+        containerEl.querySelectorAll('video').forEach(videoEl => {
+            if (elementoEstaOcultoNoMoodle(videoEl)) return;
+            if (videoEl.hasAttribute('loop') && (videoEl.hasAttribute('muted') || videoEl.muted)) return;
+
+            const blocoEl = obterBlocoDoElemento(videoEl);
+            const wrapperMidia = videoEl.closest('.mediaplugin, .video-js');
+            const ehWrapperAudioPuro = Boolean(
+                videoEl.classList.contains('vjs-audio') ||
+                (wrapperMidia && (
+                    wrapperMidia.classList.contains('mediaplugin_mp3') ||
+                    wrapperMidia.classList.contains('mediaplugin_ogg') ||
+                    wrapperMidia.classList.contains('mediaplugin_wav') ||
+                    wrapperMidia.classList.contains('mediaplugin_audio') ||
+                    wrapperMidia.classList.contains('vjs-audio')
+                ))
+            );
+
+            const setupJson = videoEl.getAttribute('data-setup') || videoEl.getAttribute('data-setup-lazy') || '';
+            let registrouDoSetup = false;
+            if (setupJson) {
+                try {
+                    const objSetup = JSON.parse(setupJson);
+                    if (objSetup && Array.isArray(objSetup.sources)) {
+                        for (const srcObj of objSetup.sources) {
+                            if (!srcObj || !srcObj.src) continue;
+                            const tipoSrc = String(srcObj.type || '').toLowerCase();
+                            if ((tipoSrc.startsWith('audio/') || ehWrapperAudioPuro) && !REGEX_EXTENSAO_FORMATO_VIDEO.test(srcObj.src)) {
+                                continue;
+                            }
+                            if (registrarUrlCandidata(srcObj.src, 'videojs', tipoSrc, blocoEl, videoEl)) {
+                                registrouDoSetup = true;
+                                break;
+                            }
+                        }
+                    }
+                } catch (e) {
+                    const desescapado = setupJson.replace(/\\\//g, '/');
+                    if (!/"type"\s*:\s*"audio\//i.test(desescapado) && !ehWrapperAudioPuro) {
+                        const urlsNoSetup = desescapado.match(/https?:\/\/[^\s"'<>\\]+/gi) || [];
+                        for (const u of urlsNoSetup) {
+                            if (registrarUrlCandidata(u, 'videojs', '', blocoEl, videoEl)) {
+                                registrouDoSetup = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (registrouDoSetup) return;
+
+            const srcDireta = videoEl.getAttribute('src') || videoEl.getAttribute('data-src') || '';
+            if (srcDireta && (!ehWrapperAudioPuro || REGEX_EXTENSAO_FORMATO_VIDEO.test(srcDireta))) {
+                if (registrarUrlCandidata(srcDireta, 'video', '', blocoEl, videoEl)) return;
+            }
+
+            const sources = Array.from(videoEl.querySelectorAll('source'));
+            for (const sEl of sources) {
+                const sUrl = sEl.getAttribute('src') || sEl.getAttribute('data-src') || '';
+                const sType = (sEl.getAttribute('type') || '').toLowerCase();
+                if (!sUrl) continue;
+                if ((sType.startsWith('audio/') || ehWrapperAudioPuro) && !REGEX_EXTENSAO_FORMATO_VIDEO.test(sUrl)) continue;
+                if (registrarUrlCandidata(sUrl, 'video', sType, blocoEl, videoEl)) break;
+            }
+        });
+
+        // 3. Tags <audio>: IGNORADAS por completo, EXCETO se a mídia dentro do <audio> estiver explicitamente em formato de vídeo (.mp4, .webm, .mov)
+        containerEl.querySelectorAll('audio, audio source').forEach(aEl => {
+            if (elementoEstaOcultoNoMoodle(aEl)) return;
+            const sUrl = aEl.getAttribute('src') || aEl.getAttribute('data-src') || '';
+            const sType = (aEl.getAttribute('type') || '').toLowerCase();
+            if (sUrl && (REGEX_EXTENSAO_FORMATO_VIDEO.test(sUrl) || sType.startsWith('video/'))) {
+                registrarUrlCandidata(sUrl, 'audio-em-video', sType || 'video/mp4', obterBlocoDoElemento(aEl), aEl);
+            }
+        });
+
+        // 4. Links de fallback de mídia do Moodle (.mediafallbacklink ou .urlworkaround de atividade mod/url)
+        containerEl.querySelectorAll('a.mediafallbacklink[href], .urlworkaround a[href]').forEach(a => {
+            if (a.closest('audio, video') || elementoEstaOcultoNoMoodle(a)) return;
+            const href = a.getAttribute('href') || '';
+            registrarUrlCandidata(href, 'link', '', obterBlocoDoElemento(a), a);
+        });
+
+        // 5. Fallback de URLs do Panda Video (player-vz-...tv.pandavideo.com.br/embed/?v=...) embutidas em scripts/atributos
+        const htmlBruto = containerEl.innerHTML || '';
+        const regexPandaBruto = /https?:\/\/(?:player-vz-[a-z0-9-]+\.tv\.pandavideo\.com(?:\.br)?|[^\s"'<>\\]*pandavideo\.com(?:\.br)?)\/[^\s"'<>\\]+/gi;
+        const matchesPanda = htmlBruto.replace(/\\\//g, '/').match(regexPandaBruto) || [];
+        matchesPanda.forEach(u => registrarUrlCandidata(u, 'script', '', nomeBlocoPadrao));
+
+        return encontrados;
+    }
+
+    function mesclarVideoNaLista(listaDestino, mapaChaves, v) {
+        if (!v) return;
+        const chave = gerarChaveUnicaVideo(v);
+        if (!chave) return;
+        const existente = mapaChaves.get(chave);
+        if (!existente) {
+            mapaChaves.set(chave, v);
+            listaDestino.push(v);
+        } else if (v.bloco && (!existente.bloco || existente.bloco === 'Bloco Geral' || /^Bloco \d+$/i.test(existente.bloco))) {
+            existente.bloco = v.bloco;
+        }
+    }
+
+    async function buscarDocumentoHtmlMoodle(url, sinalAbort) {
+        let urlFetch = url;
+        if (/\/mod\/url\/view\.php/i.test(urlFetch) && !/[?&]redirect=0/i.test(urlFetch)) {
+            urlFetch += (urlFetch.includes('?') ? '&' : '?') + 'redirect=0';
+        }
+        const res = await fetch(urlFetch, {
+            credentials: 'include',
+            cache: 'no-store',
+            signal: sinalAbort
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const urlFinal = res.url || url;
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+            return { doc: null, urlFinal, contentType, htmlTexto: '' };
+        }
+        const html = await res.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, 'text/html');
+        return { doc, urlFinal, contentType, htmlTexto: html };
+    }
+
+    function obterSesskeyMoodle(docOpcional) {
+        if (window.M && window.M.cfg && window.M.cfg.sesskey) {
+            return window.M.cfg.sesskey;
+        }
+        const alvoDoc = docOpcional || document;
+        const inp = alvoDoc.querySelector('input[name="sesskey"]');
+        if (inp && inp.value) return inp.value;
+        const linkSess = alvoDoc.querySelector('a[href*="sesskey="]');
+        if (linkSess) {
+            const m = (linkSess.getAttribute('href') || '').match(/[?&]sesskey=([^&#]+)/);
+            if (m) return m[1];
+        }
+        return '';
+    }
+
+    async function buscarHtmlSecaoFormatTilesAjax(courseId, sectionNum, sesskey, sinalAbort) {
+        if (!courseId || !sectionNum) return null;
+        if (sesskey) {
+            try {
+                const urlAjax = `${window.location.origin}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=format_tiles_get_single_section_page_html`;
+                const payload = [{
+                    index: 0,
+                    methodname: 'format_tiles_get_single_section_page_html',
+                    args: {
+                        courseid: Number(courseId),
+                        sectionid: Number(sectionNum),
+                        setjsused: true
+                    }
+                }];
+                const res = await fetch(urlAjax, {
+                    method: 'POST',
+                    credentials: 'include',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                    signal: sinalAbort
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (Array.isArray(json) && json[0] && !json[0].error && json[0].data && typeof json[0].data.html === 'string') {
+                        const parser = new DOMParser();
+                        return parser.parseFromString(json[0].data.html, 'text/html');
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // Fallback direto para a página da seção isolando apenas o elemento da seção solicitada
+        try {
+            const urlSecao = `${window.location.origin}/course/view.php?id=${courseId}&section=${sectionNum}`;
+            const { doc } = await buscarDocumentoHtmlMoodle(urlSecao, sinalAbort);
+            if (!doc) return null;
+            const secIsolada = doc.getElementById(`section-${sectionNum}`) ||
+                doc.querySelector(`li.section[data-section="${sectionNum}"], .course-section[data-section="${sectionNum}"], .course-section[data-number="${sectionNum}"]`);
+            if (secIsolada) {
+                const parser = new DOMParser();
+                return parser.parseFromString(secIsolada.outerHTML, 'text/html');
+            }
+            return doc;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function obterAreaPrincipalMoodle(doc) {
+        if (!doc) return null;
+        return doc.querySelector('#region-main, #page-content, .course-content, [role="main"]') || doc.body;
+    }
+
+    function obterTituloProprioDaSecao(secEl) {
+        if (!secEl) return '';
+        const seletoresTitulo = [
+            ':scope > .course-section-header .sectionname',
+            ':scope > .course-section-header .section-title',
+            ':scope > .course-section-header h2',
+            ':scope > .course-section-header h3',
+            ':scope > .content > .sectionname',
+            ':scope > .sectionname',
+            '.tile-text h3',
+            '.tile-text h4',
+            '.tile-title',
+            '.sectionname',
+            '.section-title',
+            '[data-for="section_title"]',
+            'h2',
+            'h3',
+            'h4'
+        ];
+        for (const sel of seletoresTitulo) {
+            let candidatos = [];
+            try {
+                candidatos = Array.from(secEl.querySelectorAll(sel));
+            } catch (e) {
+                continue;
+            }
+            const proprio = candidatos.find(el => el.closest('li.tile, li.section, .course-section, .delegated-section, .modtype_subsection, [data-region="section"]') === secEl);
+            if (proprio) {
+                const t = limparTextoMoodle(proprio);
+                if (t) return t;
+            }
+        }
+        return (secEl.getAttribute('aria-label') || secEl.getAttribute('data-sectionname') || secEl.getAttribute('title') || '').trim();
+    }
+
+    function coletarLinksAtividadesVideoDeBloco(blocoEl, baseUrl) {
+        if (!blocoEl || elementoEstaOcultoNoMoodle(blocoEl)) return [];
+        const links = [];
+        const vistos = new Set();
+
+        function tentarAdicionarLink(aEl) {
+            if (elementoEstaOcultoNoMoodle(aEl)) return;
+            const href = aEl.getAttribute('href') || '';
+            const u = normalizarUrlMoodle(href, baseUrl);
+            if (!u || vistos.has(u)) return;
+            if (!/\/(mod\/(page|book|lesson|url|hvp|h5pactivity|scorm)\/view\.php|course\/section\.php)/i.test(u)) {
+                return;
+            }
+            if (/[?&](sesskey|delete|edit|hide|show|move|duplicate|action=)/i.test(u)) return;
+            vistos.add(u);
+            links.push({
+                url: u,
+                titulo: obterTituloElementoComFallback(aEl) || 'Atividade do Encontro'
+            });
+        }
+
+        if (blocoEl.tagName === 'A' && blocoEl.getAttribute('href')) {
+            tentarAdicionarLink(blocoEl);
+        }
+        blocoEl.querySelectorAll('a[href]').forEach(tentarAdicionarLink);
+        return links;
+    }
+
+    function extrairCourseIdDeUrlOuDoc(url, doc) {
+        const mUrl = String(url || '').match(/\/course\/view\.php\?[^#]*\bid=(\d+)/i);
+        if (mUrl) return parseInt(mUrl[1], 10);
+        if (doc && doc.body && doc.body.className) {
+            const mBody = doc.body.className.match(/\bcourse-(\d+)\b/);
+            if (mBody && parseInt(mBody[1], 10) > 1) return parseInt(mBody[1], 10);
+        }
+        return null;
+    }
+
+    // Audita TODOS OS BLOCOS de um único Encontro (course/view.php?id=...)
+    async function auditarEncontroUnico({
+        urlEncontro,
+        tituloEncontro,
+        nomeModulo,
+        docJaCarregado = null,
+        sinalAbort = null
+    }) {
+        let doc = docJaCarregado;
+        let urlFinal = urlEncontro;
+
+        if (!doc) {
+            const resFetch = await buscarDocumentoHtmlMoodle(urlEncontro, sinalAbort);
+            doc = resFetch.doc;
+            urlFinal = resFetch.urlFinal || urlEncontro;
+        }
+        if (!doc) {
+            throw new Error('Não foi possível carregar a página do encontro.');
+        }
+
+        const area = obterAreaPrincipalMoodle(doc);
+        const courseId = extrairCourseIdDeUrlOuDoc(urlFinal, doc);
+        const sesskey = obterSesskeyMoodle(doc);
+        const tituloRealEncontro = tituloEncontro || obterTituloDocumentoMoodle(doc) || 'Encontro';
+
+        const todosVideos = [];
+        const mapaVideos = new Map();
+
+        function acumularVideos(lista) {
+            (lista || []).forEach(v => mesclarVideoNaLista(todosVideos, mapaVideos, v));
+        }
+
+        const linksAtividadesVideo = [];
+        const urlsAtivVistas = new Set();
+
+        function registrarAtividadesDeBloco(containerBloco, nomeBloco) {
+            coletarLinksAtividadesVideoDeBloco(containerBloco, urlFinal).forEach(l => {
+                if (!urlsAtivVistas.has(l.url)) {
+                    urlsAtivVistas.add(l.url);
+                    linksAtividadesVideo.push({ ...l, bloco: nomeBloco });
+                }
+            });
+        }
+
+        // 1. Coleta todas as seções / blocos / subseções visíveis
+        const seletoresSecoes = [
+            'li.section',
+            '.course-section',
+            '.delegated-section',
+            '.modtype_subsection',
+            '[data-region="section"]'
+        ];
+
+        const secoesInline = Array.from(area.querySelectorAll(seletoresSecoes.join(', ')))
+            .filter(secEl => !elementoEstaOcultoNoMoodle(secEl) && secEl.querySelectorAll('li.section, .course-section').length <= 1);
+        const secNumsJaComConteudoInline = new Set();
+
+        secoesInline.forEach((secEl, idx) => {
+            const secAttr = secEl.getAttribute('data-section') || secEl.getAttribute('data-number') || '';
+            const mId = (secEl.id || '').match(/^section-(\d+)$/i);
+            const secNum = secAttr ? parseInt(secAttr, 10) : (mId ? parseInt(mId[1], 10) : idx);
+            const nomeBloco = obterTituloProprioDaSecao(secEl) || (secNum === 0 ? 'Introdução / Geral' : `Bloco ${secNum}`);
+
+            const vidsNoBloco = extrairVideosDeContainer(secEl, urlFinal, nomeBloco);
+            if (vidsNoBloco.length > 0 || secEl.querySelectorAll('li.activity, .activity-item, iframe, video').length > 0) {
+                if (Number.isInteger(secNum) && secNum > 0) {
+                    secNumsJaComConteudoInline.add(secNum);
+                }
+            }
+            acumularVideos(vidsNoBloco);
+            registrarAtividadesDeBloco(secEl, nomeBloco);
+        });
+
+        // 2. Verifica Tiles (format_tiles) cujo conteúdo não estava carregado inline no HTML inicial
+        const tiles = Array.from(area.querySelectorAll('li.tile, .tile[data-section]'))
+            .filter(el => !elementoEstaOcultoNoMoodle(el) && el.querySelectorAll('li.tile').length <= 1);
+
+        for (const tileEl of tiles) {
+            if (sinalAbort && sinalAbort.aborted) break;
+            const secAttr = tileEl.getAttribute('data-section') || '';
+            const mIdTile = (tileEl.id || '').match(/^tile-(\d+)$/i);
+            const secNum = secAttr ? parseInt(secAttr, 10) : (mIdTile ? parseInt(mIdTile[1], 10) : null);
+            const nomeBloco = obterTituloProprioDaSecao(tileEl) || (secNum ? `Bloco ${secNum}` : 'Bloco do Encontro');
+
+            if (secNum && secNum > 0 && !secNumsJaComConteudoInline.has(secNum) && courseId) {
+                const docTile = await buscarHtmlSecaoFormatTilesAjax(courseId, secNum, sesskey, sinalAbort);
+                if (docTile) {
+                    secNumsJaComConteudoInline.add(secNum);
+                    const areaTile = obterAreaPrincipalMoodle(docTile) || docTile.body;
+                    acumularVideos(extrairVideosDeContainer(areaTile, urlFinal, nomeBloco));
+                    registrarAtividadesDeBloco(areaTile, nomeBloco);
+                }
+            }
+        }
+
+        // 3. Caso a página não use seções padrão, varre a área principal diretamente
+        if (secoesInline.length === 0 && tiles.length === 0) {
+            acumularVideos(extrairVideosDeContainer(area, urlFinal, 'Encontro Geral'));
+            registrarAtividadesDeBloco(area, 'Encontro Geral');
+        }
+
+        // 4. Inspeciona sub-atividades (Página, URL, H5P, Livro, Lição — ignorando atividades ocultas e PDFs)
+        for (const linkAtiv of linksAtividadesVideo.slice(0, 30)) {
+            if (sinalAbort && sinalAbort.aborted) break;
+            try {
+                const { doc: docAtiv, urlFinal: uAtiv } = await buscarDocumentoHtmlMoodle(linkAtiv.url, sinalAbort);
+                const rotuloBlocoAtiv = linkAtiv.bloco || linkAtiv.titulo || 'Atividade';
+                const infoRedir = classificarUrlMidiaVideo(uAtiv, 'link', '');
+                if (infoRedir) acumularVideos([{ ...infoRedir, bloco: rotuloBlocoAtiv }]);
+                if (docAtiv) {
+                    acumularVideos(extrairVideosDeContainer(obterAreaPrincipalMoodle(docAtiv), uAtiv, rotuloBlocoAtiv));
+                }
+            } catch (e) {}
+        }
+
+        const videosSemPanda = todosVideos.filter(v => !v.ehPanda);
+        const blocosComPendencia = Array.from(new Set(videosSemPanda.map(v => v.bloco).filter(Boolean)));
+        const resumoBloco = blocosComPendencia.length > 0
+            ? blocosComPendencia.join(' | ')
+            : (todosVideos.length > 0 ? 'Todos os Blocos 100% Panda' : 'Sem vídeos');
+
+        return montarRegistroResultadoAuditoria({
+            modulo: nomeModulo,
+            encontro: tituloRealEncontro,
+            blocoNome: resumoBloco,
+            urlEncontro: urlFinal,
+            urlAtividade: urlFinal,
+            videos: todosVideos
+        });
+    }
+
+    function montarRegistroResultadoAuditoria({
+        modulo,
+        encontro,
+        blocoNome,
+        urlEncontro,
+        urlAtividade,
+        videos,
+        statusInicial = null
+    }) {
+        const listaVideos = Array.isArray(videos) ? videos : [];
+        const videosPanda = listaVideos.filter(v => v && v.ehPanda);
+        const videosSemPanda = listaVideos.filter(v => v && !v.ehPanda);
+
+        let status = statusInicial || 'SEM_VIDEOS';
+        let statusTexto = '⚪ Sem Vídeos no Encontro';
+        let esta100PorcentoPanda = false;
+
+        if (statusInicial === 'AGUARDANDO') {
+            status = 'AGUARDANDO';
+            statusTexto = '⏳ Aguardando Auditoria';
+            esta100PorcentoPanda = false;
+        } else if (videosSemPanda.length > 0) {
+            const platOutras = Array.from(new Set(videosSemPanda.map(v => v.plataforma))).join(' + ');
+            status = videosPanda.length > 0 ? 'PARCIAL_PANDA' : 'SEM_PANDA';
+            statusTexto = videosPanda.length > 0
+                ? `⚠️ Não 100% Panda (${videosPanda.length} Panda / ${videosSemPanda.length} Fora: ${platOutras})`
+                : `⚠️ 0% Panda (${videosSemPanda.length} Fora: ${platOutras})`;
+            esta100PorcentoPanda = false;
+        } else if (videosPanda.length > 0) {
+            status = 'COM_PANDA';
+            statusTexto = `✅ 100% Modelo Panda (${videosPanda.length} no Panda)`;
+            esta100PorcentoPanda = true;
+        } else {
+            status = 'SEM_VIDEOS';
+            statusTexto = '⚪ Sem Vídeos no Encontro';
+            esta100PorcentoPanda = true;
+        }
+
+        const plataformas = status === 'AGUARDANDO'
+            ? '—'
+            : (videosSemPanda.length > 0
+                ? videosSemPanda.map((v, i) => `Fora do Panda ${i + 1} [${v.bloco || 'Bloco'}]: ${v.plataforma}`).join(' | ')
+                : (videosPanda.length > 0 ? `100% Panda (${videosPanda.length} item(ns) no Panda)` : 'Sem vídeos'));
+
+        const videoPrincipal = videosSemPanda[0] || videosPanda[0] || null;
+        const urlBaseEncontro = normalizarUrlMoodle(urlEncontro || urlAtividade || window.location.href, window.location.href);
+        const chaveUnica = `enc::${urlBaseEncontro}`;
+
+        return {
+            chave: chaveUnica,
+            modulo: (modulo || 'Módulo Atual').trim(),
+            encontro: (encontro || 'Encontro').trim(),
+            blocoNome: (blocoNome || 'Todos os Blocos').trim(),
+            status,
+            statusTexto,
+            possuiVersaoPanda: esta100PorcentoPanda,
+            plataformas,
+            qtdPanda: videosPanda.length,
+            qtdOutros: videosSemPanda.length,
+            videos: listaVideos,
+            urlVideoPrincipal: videoPrincipal ? videoPrincipal.url : '',
+            videoIdPrincipal: videoPrincipal ? videoPrincipal.videoId : '',
+            urlEncontro: urlBaseEncontro,
+            urlAtividade: urlAtividade || urlBaseEncontro,
+            validadoManual: null,
+            observacao: '',
+            auditadoEm: status === 'AGUARDANDO' ? '' : new Date().toLocaleString('pt-BR')
+        };
+    }
+
+    function extrairEncontrosDeDocModulo(doc, baseUrl) {
+        const area = obterAreaPrincipalMoodle(doc);
+        if (!area) return [];
+        const encontros = [];
+        const vistos = new Set();
+
+        const linksCurso = Array.from(area.querySelectorAll('.coursebox .coursename a[href*="/course/view.php"], .courses a.aalink[href*="/course/view.php"], a[href*="/course/view.php?id="]'));
+        linksCurso.forEach(a => {
+            if (a.classList.contains('btn') && !a.closest('.coursename')) return;
+            const u = normalizarUrlMoodle(a.getAttribute('href'), baseUrl);
+            if (!u || vistos.has(u)) return;
+            const tit = obterTituloElementoComFallback(a);
+            if (!tit || /^(i|info|resumo)$/i.test(tit)) return;
+            vistos.add(u);
+            encontros.push({ url: u, titulo: tit });
+        });
+
+        return encontros;
+    }
+
+    async function buscarTodosEncontrosDoModulo(urlModulo, docInicial = null, sinalAbort = null) {
+        let doc = docInicial;
+        let urlFinal = urlModulo;
+        if (!doc) {
+            const res = await buscarDocumentoHtmlMoodle(urlModulo, sinalAbort);
+            doc = res.doc;
+            urlFinal = res.urlFinal || urlModulo;
+        }
+        if (!doc) return { nomeModulo: 'Módulo', encontros: [], subModulos: [] };
+
+        const nomeModulo = obterNomeModuloDeDocCategoria(doc) || obterTituloDocumentoMoodle(doc) || 'Módulo';
+        const encontrosMap = new Map();
+
+        extrairEncontrosDeDocModulo(doc, urlFinal).forEach(e => {
+            if (!encontrosMap.has(e.url)) encontrosMap.set(e.url, e);
+        });
+
+        const area = obterAreaPrincipalMoodle(doc);
+        if (area) {
+            const linksPaginacao = Array.from(area.querySelectorAll('.pagination a[href*="page="], .paging a[href*="page="]'))
+                .map(a => normalizarUrlMoodle(a.getAttribute('href'), urlFinal))
+                .filter(Boolean);
+            const paginasUnicas = Array.from(new Set(linksPaginacao)).filter(u => u !== normalizarUrlMoodle(urlFinal, urlFinal)).slice(0, 10);
+
+            for (const urlPag of paginasUnicas) {
+                if (sinalAbort && sinalAbort.aborted) break;
+                try {
+                    const { doc: docPag, urlFinal: uPag } = await buscarDocumentoHtmlMoodle(urlPag, sinalAbort);
+                    if (docPag) {
+                        extrairEncontrosDeDocModulo(docPag, uPag).forEach(e => {
+                            if (!encontrosMap.has(e.url)) encontrosMap.set(e.url, e);
+                        });
+                    }
+                } catch (e) {}
+            }
+        }
+
+        const subModulos = extrairSubcategoriasModulosDeDoc(doc, urlFinal);
+
+        return {
+            nomeModulo,
+            encontros: Array.from(encontrosMap.values()),
+            subModulos
+        };
+    }
+
+    function obterNomeModuloDeDocCategoria(doc) {
+        if (!doc) return '';
+        const selCat = doc.querySelector('.coursecat-management select option[selected], .jumpmenu select option[selected], select[name="categoryid"] option[selected], #region-main select option[selected]');
+        if (selCat) {
+            const partes = (selCat.textContent || '').split('/').map(s => s.trim()).filter(Boolean);
+            if (partes.length > 0) return partes[partes.length - 1];
+        }
+        return obterTituloDocumentoMoodle(doc);
+    }
+
+    function extrairSubcategoriasModulosDeDoc(doc, baseUrl) {
+        const area = obterAreaPrincipalMoodle(doc);
+        if (!area) return [];
+        const modulos = [];
+        const vistos = new Set();
+
+        area.querySelectorAll('.category .categoryname a[href*="categoryid="], .subcategories a[href*="categoryid="]').forEach(a => {
+            const u = normalizarUrlMoodle(a.getAttribute('href'), baseUrl);
+            if (!u || vistos.has(u)) return;
+            const tit = limparTextoMoodle(a);
+            if (!tit) return;
+            vistos.add(u);
+            modulos.push({ url: u, titulo: tit });
+        });
+
+        const selectCat = area.querySelector('select[name="categoryid"], .jumpmenu select, form select');
+        if (selectCat && selectCat.options) {
+            Array.from(selectCat.options).forEach(op => {
+                const val = (op.value || '').trim();
+                let urlCat = '';
+                if (/^\d+$/.test(val)) {
+                    urlCat = `${window.location.origin}/course/index.php?categoryid=${val}`;
+                } else if (val.includes('categoryid=')) {
+                    urlCat = normalizarUrlMoodle(val, baseUrl);
+                }
+                if (!urlCat || vistos.has(urlCat)) return;
+                const textoOp = (op.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!textoOp || /^escolher/i.test(textoOp)) return;
+                const partes = textoOp.split('/').map(s => s.trim()).filter(Boolean);
+                const nomeCurto = partes.length > 1 ? partes.slice(1).join(' › ') : textoOp;
+                vistos.add(urlCat);
+                modulos.push({ url: urlCat, titulo: nomeCurto });
+            });
+        }
+
+        return modulos;
+    }
+
+    // =========================================================================
+    // MODAL INTERATIVO DO AUDITOR — SOMENTE VÍDEOS FORA DO MODELO PANDA
+    // =========================================================================
+    let modalAuditorPandaEl = null;
+    let ctrlAbortAuditoria = null;
+    let acionarAuditoriaEncontroExterno = null;
+
+    function abrirModalAuditorPanda(encontroUnicoInicial = null) {
+        if (modalAuditorPandaEl && document.body.contains(modalAuditorPandaEl)) {
+            modalAuditorPandaEl.style.display = 'flex';
+            if (encontroUnicoInicial && typeof acionarAuditoriaEncontroExterno === 'function') {
+                acionarAuditoriaEncontroExterno(encontroUnicoInicial);
+            }
+            return;
+        }
+
+        let registrosAuditoria = carregarHistoricoAuditoriaPanda();
+        let filtroStatusAtivo = 'TODOS';
+        let termoBuscaTabela = '';
+        let filtroModuloAtivo = 'TODOS';
+        let auditoriaRodando = false;
+        let nomeModuloAtualCarregado = obterNomeModuloDeDocCategoria(document) || obterTituloDocumentoMoodle(document) || 'Módulo Atual';
+
+        if (!document.getElementById('dema-estilo-auditor-panda')) {
+            const st = document.createElement('style');
+            st.id = 'dema-estilo-auditor-panda';
+            st.textContent = `
+                #dema-modal-auditor-panda .dema-corpo-modal {
+                    display: block !important;
+                    overflow-y: auto !important;
+                    max-height: calc(92vh - 68px) !important;
+                    padding: 16px 18px !important;
+                }
+                #dema-modal-auditor-panda .dema-corpo-modal > * {
+                    margin-bottom: 12px !important;
+                }
+                #dema-modal-auditor-panda .dema-wrapper-tabela {
+                    display: block !important;
+                    max-height: 44vh !important;
+                    min-height: 220px !important;
+                    overflow-y: scroll !important;
+                    overflow-x: auto !important;
+                    border: 1px solid #94a3b8 !important;
+                    border-radius: 10px !important;
+                    background: #ffffff !important;
+                }
+                #dema-modal-auditor-panda .dema-celula-videos {
+                    max-height: 150px !important;
+                    overflow-y: auto !important;
+                    padding-right: 6px !important;
+                }
+                #dema-modal-auditor-panda .dema-wrapper-tabela::-webkit-scrollbar,
+                #dema-modal-auditor-panda .dema-corpo-modal::-webkit-scrollbar,
+                #dema-modal-auditor-panda .dema-celula-videos::-webkit-scrollbar {
+                    width: 12px !important;
+                    height: 12px !important;
+                    display: block !important;
+                }
+                #dema-modal-auditor-panda .dema-wrapper-tabela::-webkit-scrollbar-track,
+                #dema-modal-auditor-panda .dema-corpo-modal::-webkit-scrollbar-track,
+                #dema-modal-auditor-panda .dema-celula-videos::-webkit-scrollbar-track {
+                    background: #e2e8f0 !important;
+                    border-radius: 6px !important;
+                }
+                #dema-modal-auditor-panda .dema-wrapper-tabela::-webkit-scrollbar-thumb,
+                #dema-modal-auditor-panda .dema-corpo-modal::-webkit-scrollbar-thumb,
+                #dema-modal-auditor-panda .dema-celula-videos::-webkit-scrollbar-thumb {
+                    background: #64748b !important;
+                    border-radius: 6px !important;
+                    border: 2px solid #e2e8f0 !important;
+                }
+                #dema-modal-auditor-panda .dema-wrapper-tabela::-webkit-scrollbar-thumb:hover,
+                #dema-modal-auditor-panda .dema-corpo-modal::-webkit-scrollbar-thumb:hover,
+                #dema-modal-auditor-panda .dema-celula-videos::-webkit-scrollbar-thumb:hover {
+                    background: #334155 !important;
+                }
+            `;
+            (document.head || document.documentElement).appendChild(st);
+        }
+
+        const overlay = document.createElement('div');
+        overlay.id = 'dema-modal-auditor-panda';
+        overlay.style.cssText = `
+            position: fixed; inset: 0; z-index: 100000;
+            background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(2px);
+            display: flex; align-items: center; justify-content: center;
+            padding: 16px; box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        `;
+        modalAuditorPandaEl = overlay;
+
+        const janela = document.createElement('div');
+        janela.style.cssText = `
+            background: #ffffff; width: 1180px; max-width: 100%; height: 90vh; max-height: 92vh;
+            border-radius: 14px; border: 2px solid #001ae6;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+            display: flex; flex-direction: column; overflow: hidden; color: #0f172a;
+        `;
+        overlay.appendChild(janela);
+
+        const topo = document.createElement('div');
+        topo.style.cssText = 'background:#001ae6; color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; gap:12px;';
+
+        const topoEsq = document.createElement('div');
+        const titModal = document.createElement('div');
+        titModal.style.cssText = 'font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px;';
+        titModal.textContent = '🐼 Auditor de Vídeos Fora do Modelo Panda (Todos os Blocos do Encontro)';
+        const subModal = document.createElement('div');
+        subModal.style.cssText = 'font-size:12px; opacity:0.92; margin-top:2px;';
+        subModal.textContent = 'Identifica SOMENTE vídeos que NÃO estão no modelo Panda (ignora vídeos Panda e ignora áudios puros, exceto áudio em formato de vídeo).';
+        topoEsq.appendChild(titModal);
+        topoEsq.appendChild(subModal);
+
+        const btnFecharModal = document.createElement('button');
+        btnFecharModal.type = 'button';
+        btnFecharModal.textContent = '✖ Fechar';
+        btnFecharModal.style.cssText = 'background:rgba(255,255,255,0.18); color:#fff; border:1px solid rgba(255,255,255,0.35); border-radius:8px; padding:6px 12px; font-weight:700; font-size:12px; cursor:pointer;';
+        btnFecharModal.addEventListener('click', () => {
+            overlay.style.display = 'none';
+        });
+
+        topo.appendChild(topoEsq);
+        topo.appendChild(btnFecharModal);
+        janela.appendChild(topo);
+
+        const corpoModal = document.createElement('div');
+        corpoModal.className = 'dema-corpo-modal';
+        janela.appendChild(corpoModal);
+
+        const cardEscopo = document.createElement('div');
+        cardEscopo.style.cssText = 'background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:10px;';
+
+        const linhaSeletorModulo = document.createElement('div');
+        linhaSeletorModulo.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between;';
+
+        const lblModulo = document.createElement('strong');
+        lblModulo.style.cssText = 'font-size:13px; color:#1e293b;';
+        lblModulo.textContent = '📦 1. Módulo para auditar:';
+
+        const selectModuloAlvo = document.createElement('select');
+        selectModuloAlvo.style.cssText = 'flex:1; min-width:260px; padding:7px 10px; border:1px solid #93c5fd; border-radius:7px; font-size:12.5px; font-weight:700; color:#1e3a8a; background:#fff;';
+
+        const btnCarregarEncontrosModulo = document.createElement('button');
+        btnCarregarEncontrosModulo.type = 'button';
+        btnCarregarEncontrosModulo.textContent = '📂 Carregar Encontros Deste Módulo';
+        btnCarregarEncontrosModulo.style.cssText = 'background:#1e293b; color:#fff; border:none; border-radius:7px; padding:8px 13px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        const encontrosNaPaginaAtual = extrairEncontrosDeDocModulo(document, window.location.href);
+        const subModulosNaPaginaAtual = extrairSubcategoriasModulosDeDoc(document, window.location.href);
+        const ehPaginaDeEncontroUnico = /\/course\/view\.php\?[^#]*\bid=\d+/i.test(window.location.href);
+
+        if (encontrosNaPaginaAtual.length > 0) {
+            const opAtual = document.createElement('option');
+            opAtual.value = window.location.href;
+            opAtual.textContent = `📍 Módulo Atual na Tela: ${nomeModuloAtualCarregado} (${encontrosNaPaginaAtual.length}+ encontros)`;
+            selectModuloAlvo.appendChild(opAtual);
+        }
+
+        subModulosNaPaginaAtual.forEach(m => {
+            if (normalizarUrlMoodle(m.url, window.location.href) === normalizarUrlMoodle(window.location.href, window.location.href) && encontrosNaPaginaAtual.length > 0) {
+                return;
+            }
+            const op = document.createElement('option');
+            op.value = m.url;
+            op.textContent = `📦 ${m.titulo}`;
+            selectModuloAlvo.appendChild(op);
+        });
+
+        if (selectModuloAlvo.options.length === 0) {
+            const opUnica = document.createElement('option');
+            opUnica.value = window.location.href;
+            opUnica.textContent = `📍 Página Atual: ${nomeModuloAtualCarregado}`;
+            selectModuloAlvo.appendChild(opUnica);
+        }
+
+        linhaSeletorModulo.appendChild(lblModulo);
+        linhaSeletorModulo.appendChild(selectModuloAlvo);
+        linhaSeletorModulo.appendChild(btnCarregarEncontrosModulo);
+        cardEscopo.appendChild(linhaSeletorModulo);
+
+        const linhaExecucao = document.createElement('div');
+        linhaExecucao.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding-top:6px; border-top:1px dashed #cbd5e1;';
+
+        const btnAuditarProximoEncontro = document.createElement('button');
+        btnAuditarProximoEncontro.type = 'button';
+        btnAuditarProximoEncontro.textContent = '⏭️ Auditar Próximo Encontro (1 por 1)';
+        btnAuditarProximoEncontro.style.cssText = 'background:#0284c7; color:#fff; border:none; border-radius:8px; padding:9px 15px; font-size:12.5px; font-weight:700; cursor:pointer;';
+
+        const btnAuditarModuloInteiro = document.createElement('button');
+        btnAuditarModuloInteiro.type = 'button';
+        btnAuditarModuloInteiro.textContent = '🚀 Auditar Todos os Encontros Deste Módulo';
+        btnAuditarModuloInteiro.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:8px; padding:9px 16px; font-size:12.5px; font-weight:700; cursor:pointer;';
+
+        const btnPararAuditoria = document.createElement('button');
+        btnPararAuditoria.type = 'button';
+        btnPararAuditoria.textContent = '⏸️ Pausar / Parar';
+        btnPararAuditoria.style.cssText = 'display:none; background:#dc2626; color:#fff; border:none; border-radius:8px; padding:9px 14px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        linhaExecucao.appendChild(btnAuditarProximoEncontro);
+        linhaExecucao.appendChild(btnAuditarModuloInteiro);
+        if (ehPaginaDeEncontroUnico) {
+            const btnAuditarEncontroAberto = document.createElement('button');
+            btnAuditarEncontroAberto.type = 'button';
+            btnAuditarEncontroAberto.textContent = '🔍 Auditar Este Encontro Aberto na Tela';
+            btnAuditarEncontroAberto.style.cssText = 'background:#0f172a; color:#fff; border:none; border-radius:8px; padding:9px 14px; font-size:12px; font-weight:700; cursor:pointer;';
+            btnAuditarEncontroAberto.addEventListener('click', () => auditarUmEncontroEspecifico({
+                url: window.location.href,
+                titulo: obterTituloDocumentoMoodle(document),
+                modulo: extrairTrilhaBreadcrumb(document)[0] || 'Módulo Atual',
+                docLocal: document
+            }));
+            linhaExecucao.appendChild(btnAuditarEncontroAberto);
+        }
+        linhaExecucao.appendChild(btnPararAuditoria);
+        cardEscopo.appendChild(linhaExecucao);
+
+        const boxProgressoAuditoria = document.createElement('div');
+        boxProgressoAuditoria.style.cssText = 'display:none; flex-direction:column; gap:5px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:8px 12px;';
+        const txtProgressoAuditoria = document.createElement('div');
+        txtProgressoAuditoria.style.cssText = 'font-size:12px; font-weight:700; color:#1e3a8a;';
+        const trilhaProgressoAud = document.createElement('div');
+        trilhaProgressoAud.style.cssText = 'width:100%; height:7px; background:#dbeafe; border-radius:4px; overflow:hidden;';
+        const barraProgressoAud = document.createElement('div');
+        barraProgressoAud.style.cssText = 'width:0%; height:100%; background:#001ae6; transition:width 0.2s ease;';
+        trilhaProgressoAud.appendChild(barraProgressoAud);
+        boxProgressoAuditoria.appendChild(txtProgressoAuditoria);
+        boxProgressoAuditoria.appendChild(trilhaProgressoAud);
+        cardEscopo.appendChild(boxProgressoAuditoria);
+
+        corpoModal.appendChild(cardEscopo);
+
+        // PLAYER DE PRÉ-VISUALIZAÇÃO RÁPIDA (SOMENTE VÍDEOS SEM PANDA)
+        const boxPlayerPreview = document.createElement('div');
+        boxPlayerPreview.style.cssText = 'display:none; flex-direction:column; gap:8px; background:#0f172a; color:#fff; border-radius:10px; padding:12px 14px;';
+        const topoPlayerPreview = document.createElement('div');
+        topoPlayerPreview.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
+        const titPlayerPreview = document.createElement('strong');
+        titPlayerPreview.style.cssText = 'font-size:13px; color:#f8fafc;';
+        const acoesPlayerPreview = document.createElement('div');
+        acoesPlayerPreview.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        const btnFecharPlayer = document.createElement('button');
+        btnFecharPlayer.type = 'button';
+        btnFecharPlayer.textContent = '✖ Fechar Player';
+        btnFecharPlayer.style.cssText = 'background:#334155; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11.5px; font-weight:700; cursor:pointer;';
+        const containerIframePreview = document.createElement('div');
+        containerIframePreview.style.cssText = 'width:100%; max-width:740px; height:390px; margin:0 auto; background:#000; border-radius:8px; overflow:hidden; display:flex; align-items:center; justify-content:center;';
+        btnFecharPlayer.addEventListener('click', () => {
+            containerIframePreview.replaceChildren();
+            boxPlayerPreview.style.display = 'none';
+        });
+        acoesPlayerPreview.appendChild(btnFecharPlayer);
+        topoPlayerPreview.appendChild(titPlayerPreview);
+        topoPlayerPreview.appendChild(acoesPlayerPreview);
+        boxPlayerPreview.appendChild(topoPlayerPreview);
+        boxPlayerPreview.appendChild(containerIframePreview);
+        corpoModal.appendChild(boxPlayerPreview);
+
+        function abrirPreviewVideoNoModal(reg, videoObj, idxVideo = 0) {
+            containerIframePreview.replaceChildren();
+            const urlVid = (videoObj && videoObj.url) ? videoObj.url : (reg ? reg.urlVideoPrincipal : '');
+            if (!urlVid) return;
+            const platTxt = (videoObj && videoObj.plataforma) ? videoObj.plataforma : (reg ? reg.plataformas : '');
+            const blocoTxt = (videoObj && videoObj.bloco) ? ` [${videoObj.bloco}]` : '';
+            titPlayerPreview.textContent = `🎬 Vídeo Sem Panda ${idxVideo + 1}${blocoTxt} (${platTxt}): [${reg.modulo}] ${reg.encontro}`;
+            boxPlayerPreview.style.display = 'flex';
+
+            if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(urlVid)) {
+                const vid = document.createElement('video');
+                vid.src = urlVid;
+                vid.controls = true;
+                vid.autoplay = true;
+                vid.style.cssText = 'width:100%; height:100%;';
+                containerIframePreview.appendChild(vid);
+            } else {
+                let urlEmbed = urlVid;
+                const mYtWatch = urlEmbed.match(/youtube\.com\/watch\?[^#]*v=([a-zA-Z0-9_-]+)/);
+                const mYtCurto = urlEmbed.match(/youtu\.be\/([a-zA-Z0-9_-]+)/);
+                const mVimeo = urlEmbed.match(/^https?:\/\/(?:www\.)?vimeo\.com\/(\d+)/);
+                if (mYtWatch) urlEmbed = `https://www.youtube.com/embed/${mYtWatch[1]}`;
+                else if (mYtCurto) urlEmbed = `https://www.youtube.com/embed/${mYtCurto[1]}`;
+                else if (mVimeo) urlEmbed = `https://player.vimeo.com/video/${mVimeo[1]}`;
+
+                const ifr = document.createElement('iframe');
+                ifr.src = urlEmbed;
+                ifr.style.cssText = 'width:100%; height:100%; border:none;';
+                ifr.setAttribute('allow', 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture; fullscreen');
+                ifr.setAttribute('allowfullscreen', 'true');
+                containerIframePreview.appendChild(ifr);
+            }
+            boxPlayerPreview.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        // RESUMO KPI + FILTROS + EXPORTAÇÃO
+        const barraKpiExport = document.createElement('div');
+        barraKpiExport.style.cssText = 'display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:10px; padding:10px 12px;';
+
+        const grupoFiltrosStatus = document.createElement('div');
+        grupoFiltrosStatus.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px;';
+
+        const grupoExportacao = document.createElement('div');
+        grupoExportacao.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; align-items:center;';
+
+        const btnCopiarSemPanda = document.createElement('button');
+        btnCopiarSemPanda.type = 'button';
+        btnCopiarSemPanda.textContent = '📋 Copiar Lista dos "Sem Panda"';
+        btnCopiarSemPanda.style.cssText = 'background:#e65100; color:#fff; border:none; border-radius:7px; padding:7px 12px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        const btnBaixarCsv = document.createElement('button');
+        btnBaixarCsv.type = 'button';
+        btnBaixarCsv.textContent = '📊 Baixar Planilha "Sem Panda" (.CSV)';
+        btnBaixarCsv.style.cssText = 'background:#16a34a; color:#fff; border:none; border-radius:7px; padding:7px 12px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        const btnLimparHistorico = document.createElement('button');
+        btnLimparHistorico.type = 'button';
+        btnLimparHistorico.textContent = '🗑️ Limpar Tabela';
+        btnLimparHistorico.style.cssText = 'background:#e2e8f0; color:#334155; border:none; border-radius:7px; padding:7px 10px; font-size:11.5px; font-weight:700; cursor:pointer;';
+
+        grupoExportacao.appendChild(btnCopiarSemPanda);
+        grupoExportacao.appendChild(btnBaixarCsv);
+        grupoExportacao.appendChild(btnLimparHistorico);
+
+        barraKpiExport.appendChild(grupoFiltrosStatus);
+        barraKpiExport.appendChild(grupoExportacao);
+        corpoModal.appendChild(barraKpiExport);
+
+        const linhaBuscaEFeedback = document.createElement('div');
+        linhaBuscaEFeedback.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;';
+
+        const selectFiltroModuloTabela = document.createElement('select');
+        selectFiltroModuloTabela.style.cssText = 'padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; font-weight:700; color:#1e293b; background:#fff;';
+
+        const inputBuscaTabela = document.createElement('input');
+        inputBuscaTabela.type = 'text';
+        inputBuscaTabela.placeholder = '🔎 Filtrar encontro por nome, módulo, bloco, player ou observação...';
+        inputBuscaTabela.style.cssText = 'flex:1; min-width:240px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px;';
+
+        const badgeFeedbackExport = document.createElement('span');
+        badgeFeedbackExport.style.cssText = 'font-size:12px; font-weight:700; color:#15803d; display:none;';
+
+        linhaBuscaEFeedback.appendChild(selectFiltroModuloTabela);
+        linhaBuscaEFeedback.appendChild(inputBuscaTabela);
+        linhaBuscaEFeedback.appendChild(badgeFeedbackExport);
+        corpoModal.appendChild(linhaBuscaEFeedback);
+
+        function mostrarFeedbackRapido(msg, cor = '#15803d') {
+            badgeFeedbackExport.textContent = msg;
+            badgeFeedbackExport.style.color = cor;
+            badgeFeedbackExport.style.display = 'inline';
+            setTimeout(() => { badgeFeedbackExport.style.display = 'none'; }, 4500);
+        }
+
+        const wrapperTabela = document.createElement('div');
+        wrapperTabela.className = 'dema-wrapper-tabela';
+
+        const tabela = document.createElement('table');
+        tabela.style.cssText = 'width:100%; border-collapse:collapse; font-size:12px; text-align:left;';
+
+        const thead = document.createElement('thead');
+        thead.style.cssText = 'position:sticky; top:0; z-index:5; background:#f8fafc; border-bottom:2px solid #cbd5e1; color:#334155; box-shadow:0 1px 2px rgba(0,0,0,0.06);';
+        const trHead = document.createElement('tr');
+        ['#', 'Módulo', 'Tema do Encontro', 'Status da Auditoria', 'Somente Vídeos Fora do Modelo Panda (Bloco & Player)', 'Anotação / Observação'].forEach(col => {
+            const th = document.createElement('th');
+            th.style.cssText = 'padding:9px 10px; font-weight:700; font-size:11.5px;';
+            th.textContent = col;
+            trHead.appendChild(th);
+        });
+        thead.appendChild(trHead);
+        tabela.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        tabela.appendChild(tbody);
+        wrapperTabela.appendChild(tabela);
+        corpoModal.appendChild(wrapperTabela);
+
+        function ehItemSemVersaoPanda(r) {
+            if (!r || r.status === 'AGUARDANDO') return false;
+            if (r.validadoManual === 'PROBLEMA') return true;
+            if (r.validadoManual === 'OK') return false;
+            const vidsNaoPanda = (Array.isArray(r.videos) ? r.videos : []).filter(v => v && !v.ehPanda);
+            return r.status === 'SEM_PANDA' || r.status === 'PARCIAL_PANDA' || vidsNaoPanda.length > 0;
+        }
+
+        function atualizarSelectFiltroModuloTabela() {
+            const modulosUnicos = Array.from(new Set(registrosAuditoria.map(r => r.modulo))).filter(Boolean);
+            const valorAntes = filtroModuloAtivo;
+            selectFiltroModuloTabela.replaceChildren();
+
+            const opTodos = document.createElement('option');
+            opTodos.value = 'TODOS';
+            opTodos.textContent = `📦 Todos os Módulos na Tabela (${modulosUnicos.length})`;
+            selectFiltroModuloTabela.appendChild(opTodos);
+
+            modulosUnicos.forEach(m => {
+                const qtdM = registrosAuditoria.filter(r => r.modulo === m).length;
+                const op = document.createElement('option');
+                op.value = m;
+                op.textContent = `📦 Somente: ${m} (${qtdM} encontros)`;
+                selectFiltroModuloTabela.appendChild(op);
+            });
+
+            if (modulosUnicos.includes(valorAntes)) {
+                selectFiltroModuloTabela.value = valorAntes;
+            } else {
+                filtroModuloAtivo = 'TODOS';
+                selectFiltroModuloTabela.value = 'TODOS';
+            }
+        }
+
+        selectFiltroModuloTabela.addEventListener('change', () => {
+            filtroModuloAtivo = selectFiltroModuloTabela.value;
+            renderizarFiltrosETabela();
+        });
+
+        function obterBasePorModuloAtivo() {
+            if (filtroModuloAtivo === 'TODOS') return registrosAuditoria;
+            return registrosAuditoria.filter(r => r.modulo === filtroModuloAtivo);
+        }
+
+        function obterRegistrosFiltrados() {
+            const base = obterBasePorModuloAtivo();
+            const termo = termoBuscaTabela.trim().toLowerCase();
+            return base.filter(r => {
+                if (filtroStatusAtivo === 'SEM_PANDA' && !ehItemSemVersaoPanda(r)) return false;
+                if (filtroStatusAtivo === 'COM_PANDA' && (r.status !== 'COM_PANDA' || ehItemSemVersaoPanda(r))) return false;
+                if (filtroStatusAtivo === 'AGUARDANDO' && r.status !== 'AGUARDANDO') return false;
+                if (filtroStatusAtivo === 'SEM_VIDEOS' && r.status !== 'SEM_VIDEOS') return false;
+
+                if (termo) {
+                    const alvoBusca = `${r.modulo} ${r.encontro} ${r.blocoNome} ${r.statusTexto} ${r.plataformas} ${r.observacao || ''}`.toLowerCase();
+                    if (!alvoBusca.includes(termo)) return false;
+                }
+                return true;
+            });
+        }
+
+        function renderizarFiltrosETabela() {
+            atualizarSelectFiltroModuloTabela();
+            const base = obterBasePorModuloAtivo();
+            const qtdTotal = base.length;
+            const qtdAguardando = base.filter(r => r.status === 'AGUARDANDO').length;
+            const qtdSemPandaTotal = base.filter(ehItemSemVersaoPanda).length;
+            const qtd100Panda = base.filter(r => r.status === 'COM_PANDA' && !ehItemSemVersaoPanda(r)).length;
+            const qtdSemVideos = base.filter(r => r.status === 'SEM_VIDEOS' && !ehItemSemVersaoPanda(r)).length;
+            const totalVideosPandaNoModulo = base.reduce((acc, r) => acc + (typeof r.qtdPanda === 'number' ? r.qtdPanda : 0), 0);
+            const totalVideosForaNoModulo = base.reduce((acc, r) => acc + (typeof r.qtdOutros === 'number' ? r.qtdOutros : 0), 0);
+
+            grupoFiltrosStatus.replaceChildren();
+            const opcoesFiltro = [
+                { id: 'TODOS', txt: `📋 Todos (${qtdTotal})`, corAtiva: '#001ae6' },
+                { id: 'SEM_PANDA', txt: `⚠️ Não 100% Panda (${qtdSemPandaTotal} enc. / ${totalVideosForaNoModulo} víd. fora)`, corAtiva: '#e65100' },
+                { id: 'COM_PANDA', txt: `✅ 100% Modelo Panda (${qtd100Panda} enc. / ${totalVideosPandaNoModulo} víd. Panda)`, corAtiva: '#16a34a' },
+                { id: 'AGUARDANDO', txt: `⏳ Aguardando (${qtdAguardando})`, corAtiva: '#0284c7' },
+                { id: 'SEM_VIDEOS', txt: `⚪ Sem Vídeos (${qtdSemVideos})`, corAtiva: '#64748b' }
+            ];
+
+            opcoesFiltro.forEach(op => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = op.txt;
+                const ativo = filtroStatusAtivo === op.id;
+                btn.style.cssText = `
+                    border: 1px solid ${ativo ? op.corAtiva : '#cbd5e1'};
+                    background: ${ativo ? op.corAtiva : '#ffffff'};
+                    color: ${ativo ? '#ffffff' : '#334155'};
+                    border-radius: 999px; padding: 5px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+                `;
+                btn.addEventListener('click', () => {
+                    filtroStatusAtivo = op.id;
+                    renderizarFiltrosETabela();
+                });
+                grupoFiltrosStatus.appendChild(btn);
+            });
+
+            tbody.replaceChildren();
+            const filtrados = obterRegistrosFiltrados();
+
+            if (filtrados.length === 0) {
+                const trVazio = document.createElement('tr');
+                const tdVazio = document.createElement('td');
+                tdVazio.colSpan = 6;
+                tdVazio.style.cssText = 'padding:22px; text-align:center; color:#64748b; font-size:12.5px;';
+                tdVazio.textContent = qtdTotal === 0
+                    ? 'Escolha o Módulo acima e clique em "📂 Carregar Encontros Deste Módulo" para listar os encontros e auditar encontro por encontro.'
+                    : (filtroStatusAtivo === 'SEM_PANDA'
+                        ? '🎉 Todos os encontros auditados estão 100% no modelo Panda!'
+                        : 'Nenhum encontro corresponde ao filtro selecionado.');
+                trVazio.appendChild(tdVazio);
+                tbody.appendChild(trVazio);
+                return;
+            }
+
+            filtrados.forEach((reg, idxLinha) => {
+                const tr = document.createElement('tr');
+                const pendente = ehItemSemVersaoPanda(reg);
+                tr.style.cssText = `border-bottom:1px solid #e2e8f0; background:${pendente ? '#fffbeb' : (reg.status === 'COM_PANDA' ? '#f0fdf4' : '#ffffff')};`;
+
+                const tdNum = document.createElement('td');
+                tdNum.style.cssText = 'padding:8px 8px; font-weight:700; color:#64748b; width:32px; text-align:center;';
+                tdNum.textContent = String(idxLinha + 1);
+                tr.appendChild(tdNum);
+
+                const tdMod = document.createElement('td');
+                tdMod.style.cssText = 'padding:8px 10px; font-weight:700; color:#1e293b; max-width:170px;';
+                tdMod.textContent = reg.modulo;
+                tr.appendChild(tdMod);
+
+                const tdEnc = document.createElement('td');
+                tdEnc.style.cssText = 'padding:8px 10px; max-width:250px;';
+                const linkEnc = document.createElement('a');
+                linkEnc.href = reg.urlEncontro;
+                linkEnc.target = '_blank';
+                linkEnc.rel = 'noopener noreferrer';
+                linkEnc.style.cssText = 'color:#001ae6; font-weight:700; text-decoration:none;';
+                linkEnc.textContent = `${reg.encontro} ↗`;
+                tdEnc.appendChild(linkEnc);
+                tr.appendChild(tdEnc);
+
+                const tdStatus = document.createElement('td');
+                tdStatus.style.cssText = 'padding:8px 10px; white-space:nowrap;';
+                const pill = document.createElement('span');
+                let bgPill = '#e2e8f0', corPill = '#334155';
+                if (reg.status === 'AGUARDANDO') {
+                    bgPill = '#e0f2fe'; corPill = '#0369a1';
+                    pill.textContent = '⏳ Aguardando Auditoria';
+                } else if (reg.validadoManual === 'PROBLEMA') {
+                    bgPill = '#fee2e2'; corPill = '#991b1b';
+                    pill.textContent = '🚨 Marcado c/ Pendência';
+                } else if (pendente) {
+                    bgPill = '#ffedd5'; corPill = '#c2410c';
+                    pill.textContent = reg.statusTexto;
+                } else if (reg.status === 'COM_PANDA') {
+                    bgPill = '#dcfce7'; corPill = '#166534';
+                    pill.textContent = reg.statusTexto;
+                } else {
+                    pill.textContent = reg.statusTexto;
+                }
+                pill.style.cssText = `display:inline-block; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:${bgPill}; color:${corPill};`;
+                tdStatus.appendChild(pill);
+                tr.appendChild(tdStatus);
+
+                const tdAcoes = document.createElement('td');
+                tdAcoes.style.cssText = 'padding:8px 10px;';
+                const divAcoes = document.createElement('div');
+                divAcoes.className = 'dema-celula-videos';
+                divAcoes.style.cssText = 'display:flex; flex-direction:column; gap:5px; align-items:flex-start;';
+
+                const linhaBotoesTopoCel = document.createElement('div');
+                linhaBotoesTopoCel.style.cssText = 'display:flex; gap:5px; align-items:center; flex-wrap:wrap;';
+
+                const btnAuditarLinha = document.createElement('button');
+                btnAuditarLinha.type = 'button';
+                btnAuditarLinha.textContent = reg.status === 'AGUARDANDO' ? '🔍 Auditar Encontro' : '🔄 Reauditar';
+                btnAuditarLinha.style.cssText = `background:${reg.status === 'AGUARDANDO' ? '#0284c7' : '#f1f5f9'}; color:${reg.status === 'AGUARDANDO' ? '#fff' : '#334155'}; border:1px solid ${reg.status === 'AGUARDANDO' ? '#0284c7' : '#cbd5e1'}; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer;`;
+                btnAuditarLinha.addEventListener('click', () => {
+                    if (auditoriaRodando) return;
+                    auditarUmEncontroEspecifico({
+                        url: reg.urlEncontro,
+                        titulo: reg.encontro,
+                        modulo: reg.modulo
+                    }, btnAuditarLinha);
+                });
+                linhaBotoesTopoCel.appendChild(btnAuditarLinha);
+
+                if (reg.status !== 'AGUARDANDO') {
+                    const btnOk = document.createElement('button');
+                    btnOk.type = 'button';
+                    btnOk.textContent = '✓';
+                    btnOk.title = 'Marcar como Resolvido / Sem Pendência';
+                    btnOk.style.cssText = `background:${reg.validadoManual === 'OK' ? '#16a34a' : '#e2e8f0'}; color:${reg.validadoManual === 'OK' ? '#fff' : '#334155'}; border:none; border-radius:5px; padding:4px 7px; font-size:11px; font-weight:700; cursor:pointer;`;
+                    btnOk.addEventListener('click', () => {
+                        reg.validadoManual = reg.validadoManual === 'OK' ? null : 'OK';
+                        salvarHistoricoAuditoriaPanda(registrosAuditoria);
+                        renderizarFiltrosETabela();
+                    });
+
+                    const btnFlag = document.createElement('button');
+                    btnFlag.type = 'button';
+                    btnFlag.textContent = '⚠️';
+                    btnFlag.title = 'Marcar manualmente como Pendente / Fora do Panda';
+                    btnFlag.style.cssText = `background:${reg.validadoManual === 'PROBLEMA' ? '#dc2626' : '#e2e8f0'}; color:${reg.validadoManual === 'PROBLEMA' ? '#fff' : '#334155'}; border:none; border-radius:5px; padding:4px 7px; font-size:11px; font-weight:700; cursor:pointer;`;
+                    btnFlag.addEventListener('click', () => {
+                        reg.validadoManual = reg.validadoManual === 'PROBLEMA' ? null : 'PROBLEMA';
+                        salvarHistoricoAuditoriaPanda(registrosAuditoria);
+                        renderizarFiltrosETabela();
+                    });
+
+                    linhaBotoesTopoCel.appendChild(btnOk);
+                    linhaBotoesTopoCel.appendChild(btnFlag);
+                }
+
+                divAcoes.appendChild(linhaBotoesTopoCel);
+
+                const listaVids = Array.isArray(reg.videos) ? reg.videos : [];
+                const vidsSemPanda = listaVids.filter(v => v && !v.ehPanda);
+                const vidsJaPanda = listaVids.filter(v => v && v.ehPanda);
+
+                // Exibe em destaque os vídeos que NÃO estão no modelo Panda
+                vidsSemPanda.forEach((vObj, idxSem) => {
+                    const btnPlayV = document.createElement('button');
+                    btnPlayV.type = 'button';
+                    const nomeBlocoCurto = (vObj.bloco || 'Bloco').slice(0, 34);
+                    btnPlayV.textContent = `▶️ Fora do Panda ${idxSem + 1}: [${nomeBlocoCurto}] — ⚠️ ${vObj.plataforma}`;
+                    btnPlayV.title = `Bloco: ${vObj.bloco || 'Geral'}\nPlataforma: ${vObj.plataforma}\nURL: ${vObj.url}`;
+                    btnPlayV.style.cssText = 'background:#d97706; color:#fff; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; text-align:left;';
+                    btnPlayV.addEventListener('click', () => abrirPreviewVideoNoModal(reg, vObj, idxSem));
+                    divAcoes.appendChild(btnPlayV);
+                });
+
+                // Indica quantos estão no modelo Panda (recolhido em 1 botão discreto para não poluir a célula)
+                if (vidsJaPanda.length > 0) {
+                    const boxPandaRecolhido = document.createElement('div');
+                    boxPandaRecolhido.style.cssText = 'display:none; flex-direction:column; gap:4px; margin-top:2px;';
+
+                    vidsJaPanda.forEach((vObj, idxP) => {
+                        const btnPlayP = document.createElement('button');
+                        btnPlayP.type = 'button';
+                        const nomeBlocoCurto = (vObj.bloco || 'Bloco').slice(0, 34);
+                        btnPlayP.textContent = `🐼 Panda ${idxP + 1}: [${nomeBlocoCurto}]`;
+                        btnPlayP.title = `Bloco: ${vObj.bloco || 'Geral'}\nURL: ${vObj.url}`;
+                        btnPlayP.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:5px; padding:3px 8px; font-size:10.5px; font-weight:700; cursor:pointer; text-align:left;';
+                        btnPlayP.addEventListener('click', () => abrirPreviewVideoNoModal(reg, vObj, idxP));
+                        boxPandaRecolhido.appendChild(btnPlayP);
+                    });
+
+                    const btnTogglePanda = document.createElement('button');
+                    btnTogglePanda.type = 'button';
+                    btnTogglePanda.textContent = `🐼 ${vidsJaPanda.length} no modelo Panda (ver ▾)`;
+                    btnTogglePanda.style.cssText = 'background:#eef2ff; color:#1e40af; border:1px solid #c7d2fe; border-radius:5px; padding:2px 7px; font-size:10.5px; font-weight:700; cursor:pointer;';
+                    btnTogglePanda.addEventListener('click', () => {
+                        const aberto = boxPandaRecolhido.style.display !== 'none';
+                        boxPandaRecolhido.style.display = aberto ? 'none' : 'flex';
+                        btnTogglePanda.textContent = aberto
+                            ? `🐼 ${vidsJaPanda.length} no modelo Panda (ver ▾)`
+                            : `🐼 Ocultar ${vidsJaPanda.length} Panda ▴`;
+                    });
+                    divAcoes.appendChild(btnTogglePanda);
+                    divAcoes.appendChild(boxPandaRecolhido);
+                }
+
+                tdAcoes.appendChild(divAcoes);
+                tr.appendChild(tdAcoes);
+
+                const tdObs = document.createElement('td');
+                tdObs.style.cssText = 'padding:8px 10px; min-width:165px;';
+                const inpObs = document.createElement('input');
+                inpObs.type = 'text';
+                inpObs.value = reg.observacao || '';
+                inpObs.placeholder = 'Anotar pendência...';
+                inpObs.style.cssText = 'width:100%; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:11.5px; box-sizing:border-box;';
+                inpObs.addEventListener('change', () => {
+                    reg.observacao = inpObs.value.trim();
+                    salvarHistoricoAuditoriaPanda(registrosAuditoria);
+                });
+                tdObs.appendChild(inpObs);
+                tr.appendChild(tdObs);
+
+                tbody.appendChild(tr);
+            });
+        }
+
+        function inserirOuAtualizarRegistro(novoReg, pularRender = false) {
+            if (!novoReg) return;
+            const idx = registrosAuditoria.findIndex(r => r.chave === novoReg.chave);
+            if (idx !== -1) {
+                if (novoReg.status === 'AGUARDANDO' && registrosAuditoria[idx].status !== 'AGUARDANDO') {
+                    return;
+                }
+                novoReg.validadoManual = registrosAuditoria[idx].validadoManual;
+                novoReg.observacao = registrosAuditoria[idx].observacao || novoReg.observacao;
+                registrosAuditoria[idx] = novoReg;
+            } else {
+                registrosAuditoria.push(novoReg);
+            }
+            if (!pularRender) {
+                salvarHistoricoAuditoriaPanda(registrosAuditoria);
+                renderizarFiltrosETabela();
+            }
+        }
+
+        async function carregarEncontrosDoModuloSelecionado() {
+            const urlAlvo = selectModuloAlvo.value;
+            if (!urlAlvo) return;
+            btnCarregarEncontrosModulo.disabled = true;
+            btnCarregarEncontrosModulo.textContent = '⏳ Carregando Encontros...';
+            boxProgressoAuditoria.style.display = 'flex';
+            barraProgressoAud.style.width = '35%';
+            txtProgressoAuditoria.textContent = '⏳ Buscando lista de Encontros do Módulo selecionado...';
+
+            try {
+                const ehMesmaUrl = normalizarUrlMoodle(urlAlvo, window.location.href) === normalizarUrlMoodle(window.location.href, window.location.href);
+                const { nomeModulo, encontros, subModulos } = await buscarTodosEncontrosDoModulo(urlAlvo, ehMesmaUrl ? document : null);
+
+                if (encontros.length === 0 && subModulos.length > 0) {
+                    subModulos.forEach(sm => {
+                        const jaExiste = Array.from(selectModuloAlvo.options).some(o => normalizarUrlMoodle(o.value, window.location.href) === normalizarUrlMoodle(sm.url, window.location.href));
+                        if (!jaExiste) {
+                            const op = document.createElement('option');
+                            op.value = sm.url;
+                            op.textContent = `📦 ${nomeModulo} › ${sm.titulo}`;
+                            selectModuloAlvo.appendChild(op);
+                        }
+                    });
+                    if (subModulos[0]) selectModuloAlvo.value = subModulos[0].url;
+                    barraProgressoAud.style.width = '100%';
+                    txtProgressoAuditoria.textContent = `ℹ️ "${nomeModulo}" possui ${subModulos.length} módulos internos carregados no seletor acima. Escolha um e clique novamente em "Carregar Encontros".`;
+                    return;
+                }
+
+                nomeModuloAtualCarregado = nomeModulo;
+                encontros.forEach(enc => {
+                    inserirOuAtualizarRegistro(montarRegistroResultadoAuditoria({
+                        modulo: nomeModulo,
+                        encontro: enc.titulo,
+                        blocoNome: 'Todos os Blocos',
+                        urlEncontro: enc.url,
+                        urlAtividade: enc.url,
+                        videos: [],
+                        statusInicial: 'AGUARDANDO'
+                    }), true);
+                });
+
+                salvarHistoricoAuditoriaPanda(registrosAuditoria);
+                filtroModuloAtivo = nomeModulo;
+                renderizarFiltrosETabela();
+                barraProgressoAud.style.width = '100%';
+                txtProgressoAuditoria.textContent = `✅ Módulo "${nomeModulo}" carregado com ${encontros.length} encontros!`;
+            } catch (err) {
+                txtProgressoAuditoria.textContent = `❌ Erro ao carregar encontros do módulo: ${err.message || err}`;
+            } finally {
+                btnCarregarEncontrosModulo.disabled = false;
+                btnCarregarEncontrosModulo.textContent = '📂 Carregar Encontros Deste Módulo';
+            }
+        }
+
+        async function auditarUmEncontroEspecifico({ url, titulo, modulo, docLocal = null }, botaoLinha = null) {
+            if (botaoLinha) {
+                botaoLinha.disabled = true;
+                botaoLinha.textContent = '⏳ Auditando...';
+            }
+            boxProgressoAuditoria.style.display = 'flex';
+            barraProgressoAud.style.width = '50%';
+            txtProgressoAuditoria.textContent = `⏳ Auditando Encontro: "${titulo}" (procurando vídeos fora do modelo Panda)...`;
+
+            try {
+                const resultado = await auditarEncontroUnico({
+                    urlEncontro: url,
+                    tituloEncontro: titulo,
+                    nomeModulo: modulo || nomeModuloAtualCarregado,
+                    docJaCarregado: docLocal
+                });
+                inserirOuAtualizarRegistro(resultado);
+                barraProgressoAud.style.width = '100%';
+                txtProgressoAuditoria.textContent = `✅ Encontro "${resultado.encontro}" auditado: ${resultado.statusTexto}`;
+                return resultado;
+            } catch (err) {
+                txtProgressoAuditoria.textContent = `❌ Falha ao auditar "${titulo}": ${err.message || err}`;
+                return null;
+            } finally {
+                if (botaoLinha) {
+                    botaoLinha.disabled = false;
+                    botaoLinha.textContent = '🔄 Reauditar';
+                }
+            }
+        }
+
+        acionarAuditoriaEncontroExterno = (infoEnc) => {
+            auditarUmEncontroEspecifico(infoEnc);
+        };
+
+        btnCarregarEncontrosModulo.addEventListener('click', carregarEncontrosDoModuloSelecionado);
+
+        btnAuditarProximoEncontro.addEventListener('click', async () => {
+            if (auditoriaRodando) return;
+            let base = obterBasePorModuloAtivo();
+            let proximo = base.find(r => r.status === 'AGUARDANDO');
+            if (!proximo) {
+                await carregarEncontrosDoModuloSelecionado();
+                base = obterBasePorModuloAtivo();
+                proximo = base.find(r => r.status === 'AGUARDANDO');
+            }
+            if (!proximo) {
+                txtProgressoAuditoria.textContent = '✅ Todos os encontros carregados deste módulo já foram auditados!';
+                boxProgressoAuditoria.style.display = 'flex';
+                return;
+            }
+            await auditarUmEncontroEspecifico({
+                url: proximo.urlEncontro,
+                titulo: proximo.encontro,
+                modulo: proximo.modulo
+            });
+        });
+
+        btnAuditarModuloInteiro.addEventListener('click', async () => {
+            if (auditoriaRodando) return;
+            let base = obterBasePorModuloAtivo();
+            if (base.length === 0) {
+                await carregarEncontrosDoModuloSelecionado();
+                base = obterBasePorModuloAtivo();
+            }
+            if (base.length === 0) return;
+
+            auditoriaRodando = true;
+            ctrlAbortAuditoria = new AbortController();
+            const sinal = ctrlAbortAuditoria.signal;
+
+            btnAuditarModuloInteiro.disabled = true;
+            btnAuditarProximoEncontro.disabled = true;
+            btnPararAuditoria.style.display = 'inline-block';
+            boxProgressoAuditoria.style.display = 'flex';
+
+            try {
+                const alvosModulo = base.filter(r => r.status === 'AGUARDANDO').length > 0
+                    ? base.filter(r => r.status === 'AGUARDANDO')
+                    : base;
+
+                for (let i = 0; i < alvosModulo.length; i++) {
+                    if (sinal.aborted) break;
+                    const item = alvosModulo[i];
+                    const pct = Math.round(((i + 0.3) / alvosModulo.length) * 100);
+                    barraProgressoAud.style.width = `${pct}%`;
+                    txtProgressoAuditoria.textContent = `⏳ [Encontro ${i + 1} de ${alvosModulo.length}] ${item.modulo} ➔ ${item.encontro} (procurando vídeos fora do Panda)...`;
+
+                    try {
+                        const res = await auditarEncontroUnico({
+                            urlEncontro: item.urlEncontro,
+                            tituloEncontro: item.encontro,
+                            nomeModulo: item.modulo,
+                            sinalAbort: sinal
+                        });
+                        inserirOuAtualizarRegistro(res);
+                    } catch (e) {
+                        if (sinal.aborted) break;
+                    }
+                    barraProgressoAud.style.width = `${Math.round(((i + 1) / alvosModulo.length) * 100)}%`;
+                }
+
+                const baseAtualizada = obterBasePorModuloAtivo();
+                const qtdSemPanda = baseAtualizada.filter(ehItemSemVersaoPanda).length;
+                const qtd100Panda = baseAtualizada.filter(r => r.status === 'COM_PANDA' && !ehItemSemVersaoPanda(r)).length;
+                txtProgressoAuditoria.textContent = sinal.aborted
+                    ? '⏸️ Auditoria pausada! Clique em "⏭️ Auditar Próximo" ou "🚀 Auditar Todos" para continuar.'
+                    : `✅ Módulo concluído! ${baseAtualizada.length} encontros auditados (${qtd100Panda} estão 100% Panda | ${qtdSemPanda} NÃO estão 100% Panda).`;
+            } finally {
+                auditoriaRodando = false;
+                btnAuditarModuloInteiro.disabled = false;
+                btnAuditarProximoEncontro.disabled = false;
+                btnPararAuditoria.style.display = 'none';
+            }
+        });
+
+        btnPararAuditoria.addEventListener('click', () => {
+            if (ctrlAbortAuditoria) ctrlAbortAuditoria.abort();
+        });
+
+        inputBuscaTabela.addEventListener('input', () => {
+            termoBuscaTabela = inputBuscaTabela.value || '';
+            renderizarFiltrosETabela();
+        });
+
+        btnCopiarSemPanda.addEventListener('click', async () => {
+            const pendentes = obterBasePorModuloAtivo().filter(ehItemSemVersaoPanda);
+            if (pendentes.length === 0) {
+                mostrarFeedbackRapido('ℹ️ Nenhum encontro fora do 100% modelo Panda encontrado!', '#0369a1');
+                return;
+            }
+
+            const porModulo = new Map();
+            pendentes.forEach(r => {
+                if (!porModulo.has(r.modulo)) porModulo.set(r.modulo, []);
+                porModulo.get(r.modulo).push(r);
+            });
+
+            const linhasTxt = [
+                `📋 RELATÓRIO DE AUDITORIA — ENCONTROS QUE NÃO ESTÃO 100% NO MODELO PANDA (${pendentes.length} encontros)`,
+                `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
+                '------------------------------------------------------------'
+            ];
+
+            for (const [mod, itens] of porModulo.entries()) {
+                linhasTxt.push(`\n📦 ${mod} (${itens.length} encontro${itens.length > 1 ? 's' : ''} não 100% Panda):`);
+                itens.forEach(item => {
+                    const obsTxt = item.observacao ? ` | Obs: ${item.observacao}` : '';
+                    linhasTxt.push(`  • ${item.encontro} — [${item.statusTexto}]${obsTxt} (${item.urlEncontro})`);
+                    const vidsSem = (item.videos || []).filter(v => v && !v.ehPanda);
+                    vidsSem.forEach((v, idxV) => {
+                        linhasTxt.push(`      - Fora do Panda ${idxV + 1} [${v.bloco || 'Bloco'}]: ${v.plataforma} (${v.url})`);
+                    });
+                });
+            }
+
+            try {
+                await navigator.clipboard.writeText(linhasTxt.join('\n'));
+                mostrarFeedbackRapido(`✅ Lista com ${pendentes.length} encontros não 100% Panda copiada!`);
+            } catch (e) {
+                mostrarFeedbackRapido('❌ Não foi possível copiar automaticamente.', '#dc2626');
+            }
+        });
+
+        btnBaixarCsv.addEventListener('click', () => {
+            const listaExport = obterBasePorModuloAtivo();
+            if (listaExport.length === 0) {
+                mostrarFeedbackRapido('⚠️ Audite ao menos 1 encontro antes de baixar a planilha.', '#d97706');
+                return;
+            }
+            const escCsv = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+            const cabecalho = [
+                'Modulo',
+                'Tema do Encontro',
+                '100% no Modelo Panda?',
+                'Status da Auditoria',
+                'Blocos com Video Fora do Panda',
+                'Qtd no Modelo Panda',
+                'Qtd Fora do Modelo Panda',
+                'Detalhes dos Videos Fora do Panda (Bloco e Plataforma)',
+                'Validacao Manual',
+                'Observacao / Anotacao',
+                'URLs dos Videos Fora do Panda',
+                'URL do Encontro no Moodle',
+                'Data da Auditoria'
+            ].join(';');
+
+            const linhasCsv = listaExport.map(r => {
+                const vidsSem = (r.videos || []).filter(v => v && !v.ehPanda);
+                const qtdPanda = typeof r.qtdPanda === 'number'
+                    ? r.qtdPanda
+                    : (r.videos || []).filter(v => v && v.ehPanda).length;
+                return [
+                    escCsv(r.modulo),
+                    escCsv(r.encontro),
+                    escCsv(r.status === 'AGUARDANDO' ? 'AGUARDANDO' : (!ehItemSemVersaoPanda(r) ? 'SIM (100% PANDA)' : 'NAO')),
+                    escCsv(r.statusTexto),
+                    escCsv(r.blocoNome),
+                    escCsv(qtdPanda),
+                    escCsv(vidsSem.length),
+                    escCsv(r.plataformas),
+                    escCsv(r.validadoManual || ''),
+                    escCsv(r.observacao || ''),
+                    escCsv(vidsSem.map(v => `[${v.bloco || 'Bloco'}] ${v.url}`).join(' | ')),
+                    escCsv(r.urlEncontro || ''),
+                    escCsv(r.auditadoEm || '')
+                ].join(';');
+            });
+
+            const conteudoCsv = '\uFEFF' + [cabecalho, ...linhasCsv].join('\r\n');
+            const blob = new Blob([conteudoCsv], { type: 'text/csv;charset=utf-8' });
+            const urlBlob = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = urlBlob;
+            const hjStr = new Date().toISOString().slice(0, 10);
+            a.download = `auditoria-modelo-panda-${hjStr}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(urlBlob), 1000);
+            mostrarFeedbackRapido(`✅ Planilha .CSV baixada com ${listaExport.length} encontro(s)!`);
+        });
+
+        btnLimparHistorico.addEventListener('click', () => {
+            if (registrosAuditoria.length === 0) return;
+            if (confirm('Deseja limpar todos os registros da tabela de auditoria atual?')) {
+                registrosAuditoria = [];
+                salvarHistoricoAuditoriaPanda([]);
+                renderizarFiltrosETabela();
+            }
+        });
+
+        renderizarFiltrosETabela();
+        document.body.appendChild(overlay);
+
+        if (encontroUnicoInicial) {
+            auditarUmEncontroEspecifico(encontroUnicoInicial);
+        } else if (encontrosNaPaginaAtual.length > 0) {
+            carregarEncontrosDoModuloSelecionado();
+        }
+    }
+
+    function injetarBotoesAuditoriaNosEncontrosDaPagina() {
+        const nomeMod = obterNomeModuloDeDocCategoria(document) || obterTituloDocumentoMoodle(document) || 'Módulo Atual';
+        const boxes = document.querySelectorAll('.coursebox .coursename');
+        boxes.forEach(box => {
+            if (box.querySelector('.dema-btn-auditar-encontro')) return;
+            const link = box.querySelector('a[href*="/course/view.php?id="]');
+            if (!link) return;
+            const urlEnc = normalizarUrlMoodle(link.getAttribute('href'), window.location.href);
+            const titEnc = limparTextoMoodle(link);
+            if (!urlEnc || !titEnc) return;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'dema-btn-auditar-encontro';
+            btn.textContent = '🐼 Auditar Vídeos';
+            btn.title = `Auditar todos os blocos em busca de vídeos fora do modelo Panda em "${titEnc}"`;
+            btn.style.cssText = `
+                margin-left: 10px; background: #eff6ff; color: #001ae6;
+                border: 1px solid #93c5fd; border-radius: 999px;
+                padding: 2px 9px; font-size: 11px; font-weight: 700;
+                cursor: pointer; vertical-align: middle;
+            `;
+            btn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                abrirModalAuditorPanda({
+                    url: urlEnc,
+                    titulo: titEnc,
+                    modulo: nomeMod
+                });
+            });
+            box.appendChild(btn);
+        });
+    }
+
+    function iniciarPainel() {
+        if (!document.body) return false;
+        if (document.getElementById('painel-assistente-dema')) return true;
+
+        const tabelaParticipantes = document.querySelector('table#participants, form#participantsform, [data-region="participant-table"]');
+        const secaoRestricoes = document.querySelector(
+            '#id_availabilityconditionsheader, .availability-field, [name="availabilityconditionsjson"], #fitem_id_availabilityconditionsjson'
+        );
+        const ehPaginaLogin = /\/login(\/|$|\?)/i.test(window.location.pathname) || Boolean(document.querySelector('form#login, #loginbtn'));
+        const areaConteudoMoodle = !ehPaginaLogin && Boolean(document.querySelector(
+            '#region-main, #page-content, .course-content, [data-region="course-content"], .coursecat-management, a[href*="/course/view.php"], a[href*="/mod/"]'
+        ));
+
+        if (!tabelaParticipantes && !secaoRestricoes && !areaConteudoMoodle) return false;
+
+        fecharBarraLateralEsquerdaMoodle();
+
+        // Criação do Painel Principal
+        const painel = document.createElement('div');
+        painel.id = 'painel-assistente-dema';
+        painel.style.cssText = `
+            position: fixed; bottom: 20px; left: 20px; z-index: 99999;
+            background: #ffffff; border: 2px solid #001ae6; border-radius: 12px;
+            box-shadow: 0 8px 28px rgba(0,0,0,0.24); padding: 14px;
+            font-family: Arial, sans-serif; display: flex; flex-direction: column; gap: 8px;
+            width: 320px; max-width: calc(100vw - 24px); max-height: 90vh;
+            overflow-y: auto; box-sizing: border-box;
+        `;
+
+        const header = document.createElement('div');
+        header.style.cssText = 'display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e0e0e0; padding-bottom:6px; gap:6px;';
+
+        const iconeProjeto = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        iconeProjeto.setAttribute('viewBox', '0 0 64 64');
+        iconeProjeto.setAttribute('width', '22');
+        iconeProjeto.setAttribute('height', '22');
+        iconeProjeto.style.cssText = 'flex-shrink:0; border-radius:5px; box-shadow:0 1px 3px rgba(0,26,230,0.3);';
+
+        const rectBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rectBg.setAttribute('x', '0');
+        rectBg.setAttribute('y', '0');
+        rectBg.setAttribute('width', '64');
+        rectBg.setAttribute('height', '64');
+        rectBg.setAttribute('rx', '14');
+        rectBg.setAttribute('fill', '#001ae6');
+        iconeProjeto.appendChild(rectBg);
+
+        const polyCap = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        polyCap.setAttribute('points', '32,12 54,22 32,32 10,22');
+        polyCap.setAttribute('fill', '#ffffff');
+        iconeProjeto.appendChild(polyCap);
+
+        const lineTassel = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        lineTassel.setAttribute('x1', '48');
+        lineTassel.setAttribute('y1', '25');
+        lineTassel.setAttribute('x2', '51');
+        lineTassel.setAttribute('y2', '37');
+        lineTassel.setAttribute('stroke', '#ff9100');
+        lineTassel.setAttribute('stroke-width', '3.5');
+        lineTassel.setAttribute('stroke-linecap', 'round');
+        iconeProjeto.appendChild(lineTassel);
+
+        const polyBolt = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        polyBolt.setAttribute('points', '35,28 22,42 32,42 27,56 43,38 33,38');
+        polyBolt.setAttribute('fill', '#ffab00');
+        iconeProjeto.appendChild(polyBolt);
+
+        header.appendChild(iconeProjeto);
+
+        const titulo = document.createElement('strong');
+        titulo.style.cssText = 'color:#001ae6; font-size:13px; flex:1;';
+        titulo.textContent = `Assistente Moodle Demà v${VERSAO_EXTENSAO}`;
+        header.appendChild(titulo);
+
+        const btnAuditorTopo = document.createElement('button');
+        btnAuditorTopo.type = 'button';
+        btnAuditorTopo.title = 'Abrir Auditor de Vídeos Panda (Bloco Pé na Estrada)';
+        btnAuditorTopo.textContent = '🐼';
+        btnAuditorTopo.style.cssText = 'background:#eff6ff; border:1px solid #93c5fd; border-radius:4px; cursor:pointer; font-size:11px; padding:2px 5px; color:#1e3a8a; font-weight:bold;';
+        btnAuditorTopo.addEventListener('click', () => abrirModalAuditorPanda());
+        header.appendChild(btnAuditorTopo);
+
+        const btnSincronizarBase = document.createElement('button');
+        btnSincronizarBase.type = 'button';
+        btnSincronizarBase.title = 'Sincronizar base de turmas da nuvem agora';
+        btnSincronizarBase.textContent = '🔄';
+        btnSincronizarBase.style.cssText = 'background:#e8eaf6; border:1px solid #c5cae9; border-radius:4px; cursor:pointer; font-size:11px; padding:2px 5px; color:#1a237e; font-weight:bold;';
+        header.appendChild(btnSincronizarBase);
+
+        const btnFecharLateral = document.createElement('button');
+        btnFecharLateral.type = 'button';
+        btnFecharLateral.title = 'Fechar barra lateral esquerda do Moodle';
+        btnFecharLateral.textContent = '◀️';
+        btnFecharLateral.style.cssText = 'background:#e8eaf6; border:1px solid #c5cae9; border-radius:4px; cursor:pointer; font-size:11px; padding:2px 5px; color:#1a237e; font-weight:bold;';
+        header.appendChild(btnFecharLateral);
+
+        const btnMin = document.createElement('button');
+        btnMin.type = 'button';
+        btnMin.title = 'Minimizar / Expandir painel';
+        btnMin.textContent = '—';
+        btnMin.style.cssText = 'background:none; border:none; cursor:pointer; font-weight:bold; color:#666; font-size:14px; padding:0 4px;';
+        header.appendChild(btnMin);
+        painel.appendChild(header);
+
+        const corpo = document.createElement('div');
+        corpo.style.cssText = 'display:flex; flex-direction:column; gap:7px;';
+        painel.appendChild(corpo);
+
+        function aplicarEstadoMinimizacao(minimizado) {
+            const estaMinimizado = Boolean(minimizado);
+            corpo.style.display = estaMinimizado ? 'none' : 'flex';
+            btnMin.textContent = estaMinimizado ? '➕' : '—';
+            btnMin.title = estaMinimizado ? 'Expandir painel' : 'Minimizar painel';
+            btnMin.setAttribute('aria-expanded', estaMinimizado ? 'false' : 'true');
+            header.style.borderBottom = estaMinimizado ? 'none' : '1px solid #e0e0e0';
+            header.style.paddingBottom = estaMinimizado ? '0' : '6px';
+        }
+
+        // Restaura imediatamente o último estado (minimizado ou expandido) escolhido pelo usuário
+        aplicarEstadoMinimizacao(obterEstadoPainelMinimizado());
+
+        btnMin.addEventListener('click', () => {
+            const novoMinimizado = corpo.style.display !== 'none';
+            aplicarEstadoMinimizacao(novoMinimizado);
+            salvarEstadoPainelMinimizado(novoMinimizado);
+            marcarPrefsAlteradas();
+        });
+
+        window.addEventListener('storage', (ev) => {
+            if (ev && ev.key === CHAVE_PAINEL_MINIMIZADO) {
+                aplicarEstadoMinimizacao(ev.newValue === '1');
+            }
+        });
+
+        // VISOR DE STATUS INTELIGENTE
+        const visorContainer = document.createElement('div');
+        visorContainer.style.cssText = `
+            background: #f8f9fa; border: 1px solid #cfd8dc; border-left: 4px solid #001ae6;
+            border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+            margin-top: 2px; transition: all 0.25s ease;
+        `;
+
+        const visorTopo = document.createElement('div');
+        visorTopo.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
+
+        const visorTitulo = document.createElement('span');
+        visorTitulo.style.cssText = 'font-size:11px; font-weight:bold; color:#1a237e;';
+
+        const visorHora = document.createElement('span');
+        visorHora.style.cssText = 'font-size:9.5px; color:#78909c; font-weight:bold;';
+
+        visorTopo.appendChild(visorTitulo);
+        visorTopo.appendChild(visorHora);
+
+        const visorDetalhe = document.createElement('div');
+        visorDetalhe.style.cssText = 'font-size:11px; color:#37474f; line-height:1.3;';
+
+        const barraFundo = document.createElement('div');
+        barraFundo.style.cssText = 'width:100%; height:4px; background:#e0e0e0; border-radius:2px; overflow:hidden; display:none; margin-top:2px;';
+        const barraProgresso = document.createElement('div');
+        barraProgresso.style.cssText = 'width:0%; height:100%; background:#001ae6; transition: width 0.2s ease;';
+        barraFundo.appendChild(barraProgresso);
+
+        visorContainer.appendChild(visorTopo);
+        visorContainer.appendChild(visorDetalhe);
+        visorContainer.appendChild(barraFundo);
+
+        function atualizarStatus(tipo, tituloTxt, detalheTxt, progresso = null) {
+            const agora = new Date();
+            visorHora.textContent = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            visorTitulo.textContent = tituloTxt;
+            visorDetalhe.textContent = detalheTxt;
+
+            if (progresso !== null) {
+                barraFundo.style.display = 'block';
+                barraProgresso.style.width = `${Math.min(100, Math.max(0, progresso))}%`;
+            } else {
+                barraFundo.style.display = 'none';
+            }
+
+            if (tipo === 'sucesso') {
+                visorContainer.style.background = '#e8f5e9';
+                visorContainer.style.borderColor = '#a5d6a7';
+                visorContainer.style.borderLeftColor = '#2e7d32';
+                visorTitulo.style.color = '#1b5e20';
+                visorDetalhe.style.color = '#2e7d32';
+                barraProgresso.style.background = '#2e7d32';
+            } else if (tipo === 'erro') {
+                visorContainer.style.background = '#ffebee';
+                visorContainer.style.borderColor = '#ef9a9a';
+                visorContainer.style.borderLeftColor = '#c62828';
+                visorTitulo.style.color = '#b71c1c';
+                visorDetalhe.style.color = '#c62828';
+                barraProgresso.style.background = '#c62828';
+            } else if (tipo === 'executando') {
+                visorContainer.style.background = '#e3f2fd';
+                visorContainer.style.borderColor = '#90caf9';
+                visorContainer.style.borderLeftColor = '#1565c0';
+                visorTitulo.style.color = '#0d47a1';
+                visorDetalhe.style.color = '#1565c0';
+                barraProgresso.style.background = '#1565c0';
+            } else {
+                visorContainer.style.background = '#f8f9fa';
+                visorContainer.style.borderColor = '#cfd8dc';
+                visorContainer.style.borderLeftColor = '#001ae6';
+                visorTitulo.style.color = '#1a237e';
+                visorDetalhe.style.color = '#37474f';
+                barraProgresso.style.background = '#001ae6';
+            }
+        }
+
+        btnFecharLateral.addEventListener('click', () => {
+            const fechou = fecharBarraLateralEsquerdaMoodle(true);
+            if (fechou) {
+                atualizarStatus('sucesso', '◀️ Barra Lateral Recolhida', 'A barra lateral esquerda do Moodle foi fechada.');
+            } else {
+                atualizarStatus('pronto', '◀️ Barra Lateral Já Fechada', 'A barra lateral esquerda já está recolhida.');
+            }
+        });
+
+        // Dropdown de Instrutores / Tutores
+        const labelModo = document.createElement('label');
+        labelModo.textContent = 'Instrutor / Tutor:';
+        labelModo.style.cssText = 'font-size:11px; color:#555; font-weight:bold; margin-bottom:-3px;';
+        corpo.appendChild(labelModo);
+
+        const selectInstrutor = document.createElement('select');
+        selectInstrutor.style.cssText = 'padding:6px; border-radius:6px; border:1px solid #ccc; font-size:12px; width:100%; font-weight:500;';
+
+        const atualizarOpcoesSelect = (valorForcado = null) => {
+            const salvoStorage = getInstrutorAtivo();
+            const valorAtual = valorForcado !== null
+                ? valorForcado
+                : (selectInstrutor.options.length > 0 ? selectInstrutor.value : salvoStorage);
+            selectInstrutor.replaceChildren();
+
+            const optTodas = document.createElement('option');
+            optTodas.value = 'TODAS';
+            optTodas.textContent = '🌐 Todas da Sala (.xM. / .xV.)';
+            selectInstrutor.appendChild(optTodas);
+
+            // Tutores Padrão
+            const grpPadrao = document.createElement('optgroup');
+            grpPadrao.label = '— TUTORES DA PLANILHA BOJADOR —';
+            Object.keys(INSTRUTORES_PADRAO).forEach(nome => {
+                if (!instrutorValido(nome)) return;
+                const qtd = obterTurmasDoInstrutor(nome).length;
+                const op = document.createElement('option');
+                op.value = nome;
+                op.textContent = `👤 ${nome} (${qtd} turmas)`;
+                grpPadrao.appendChild(op);
+            });
+            selectInstrutor.appendChild(grpPadrao);
+
+            // Tutores Personalizados criados pelo usuário (sem duplicar padrão)
+            const personalizados = obterTutoresPersonalizados().filter(nome => !temChavePropria(INSTRUTORES_PADRAO, nome));
+            if (personalizados.length > 0) {
+                const grpPers = document.createElement('optgroup');
+                grpPers.label = '— TUTORES PERSONALIZADOS —';
+                personalizados.forEach(nome => {
+                    if (!instrutorValido(nome)) return;
+                    const qtd = obterTurmasDoInstrutor(nome).length;
+                    const op = document.createElement('option');
+                    op.value = nome;
+                    op.textContent = `⭐ ${nome} (${qtd} turmas)`;
+                    grpPers.appendChild(op);
+                });
+                selectInstrutor.appendChild(grpPers);
+            }
+
+            selectInstrutor.value = instrutorValido(valorAtual) ? valorAtual : 'TODAS';
+        };
+
+        atualizarOpcoesSelect();
+        selectInstrutor.addEventListener('change', () => {
+            const val = selectInstrutor.value;
+            salvarStorageSeguro('dema_instrutor_ativo', val);
+            marcarPrefsAlteradas();
+            inputBuscaTurmaEditor.value = '';
+
+            if (boxEditorTurmas.style.display !== 'none') {
+                if (val === 'TODAS') {
+                    boxEditorTurmas.style.display = 'none';
+                } else {
+                    atualizarCamposEditor(val);
+                }
+            }
+            if (boxGraficoAnalise.style.display !== 'none') {
+                renderizarGraficoAnalise();
+            }
+            if (val === 'TODAS') {
+                atualizarStatus('pronto', '🌐 Filtro Atualizado', 'Modo automático: Todas as turmas M/V da sala.');
+            } else {
+                const qtd = obterTurmasDoInstrutor(val).length;
+                const rotulo = ehTutorPersonalizado(val) ? `⭐ Tutor Personalizado: ${val}` : `👤 Instrutor: ${val}`;
+                atualizarStatus('pronto', rotulo, `${qtd} turmas ativas para filtragem.`);
+            }
+        });
+        corpo.appendChild(selectInstrutor);
+
+        const infoBaseNuvem = { versao: VERSAO_BANCO_TURMAS, atualizadoEm: '', origem: 'local' };
+        const rodapeBaseInfo = document.createElement('div');
+        rodapeBaseInfo.style.cssText = 'font-size:9.5px; color:#64748b; text-align:right; margin-top:-2px;';
+
+        function atualizarRodapeBase() {
+            const tutoresCount = Object.keys(INSTRUTORES_PADRAO).length;
+            const totalAloc = Object.values(INSTRUTORES_PADRAO).reduce((acc, arr) => acc + arr.length, 0);
+            if (infoBaseNuvem.origem === 'nuvem') {
+                const dtTxt = infoBaseNuvem.atualizadoEm ? ` • ${infoBaseNuvem.atualizadoEm}` : '';
+                rodapeBaseInfo.textContent = `☁️ Base Nuvem v${infoBaseNuvem.versao}${dtTxt} (${tutoresCount} tutores • ${totalAloc} turmas)`;
+            } else {
+                rodapeBaseInfo.textContent = `📦 Base Local v${VERSAO_BANCO_TURMAS} (${tutoresCount} tutores • ${totalAloc} turmas)`;
+            }
+        }
+        atualizarRodapeBase();
+
+        function aplicarDadosNuvem(dadosNuvem) {
+            if (!dadosNuvem || typeof dadosNuvem !== 'object' || Array.isArray(dadosNuvem)) return false;
+            const versaoNuvem = typeof dadosNuvem.versao === 'string' ? dadosNuvem.versao.trim() : null;
+            if (!versaoNuvem || !REGEX_VERSAO_SEGURA.test(versaoNuvem)) return false;
+
+            const cmp = compararVersoes(versaoNuvem, VERSAO_BANCO_TURMAS);
+            if (cmp === null || cmp < 0) return false;
+
+            const mapaValidado = sanitizarMapaInstrutores(dadosNuvem.instrutores);
+            if (!mapaValidado) return false;
+
+            INSTRUTORES_PADRAO = criarMapaNulo(mapaValidado);
+
+            // Reaplica adições e remoções manuais do usuário sobre a nova base da nuvem
+            Object.keys(INSTRUTORES_PADRAO).forEach(nome => {
+                const deltas = lerDeltasSalvos(nome);
+                if (deltas) {
+                    const efetivas = recalcularComBaseEDeltas(INSTRUTORES_PADRAO[nome], deltas);
+                    salvarStorageSeguro('dema_lista_' + nome, JSON.stringify(efetivas));
+                }
+            });
+
+            const modulosVal = sanitizarResumoModulos(dadosNuvem.resumo_modulos);
+            if (modulosVal) RESUMO_MODULOS_PLANILHA = modulosVal;
+
+            const diaEfVal = sanitizarDiaEfetivo(dadosNuvem.dia_efetivo);
+            if (diaEfVal) DIA_EFETIVO_POR_TURMA = diaEfVal;
+
+            const substVal = sanitizarSubstituicoes(dadosNuvem.substituicoes);
+            if (substVal) SUBSTITUICOES_JANELA = substVal;
+
+            infoBaseNuvem.versao = versaoNuvem;
+            infoBaseNuvem.atualizadoEm = typeof dadosNuvem.atualizado_em === 'string' ? dadosNuvem.atualizado_em.trim().slice(0, 40) : '';
+            infoBaseNuvem.origem = 'nuvem';
+
+            atualizarOpcoesSelect();
+            atualizarRodapeBase();
+            if (boxGraficoAnalise.style.display !== 'none') {
+                renderizarGraficoAnalise();
+            }
+            if (boxEditorTurmas.style.display !== 'none' && selectInstrutor.value !== 'TODAS' && instrutorValido(selectInstrutor.value)) {
+                atualizarCamposEditor(selectInstrutor.value);
+            }
+            return true;
+        }
+
+        async function buscarNuvemFetchDireto() {
+            let timer = null;
+            try {
+                const ctrl = new AbortController();
+                timer = setTimeout(() => ctrl.abort(), 3500);
+                const res = await fetch(`${URL_SINCRONIZACAO_TURMAS}?t=${Date.now()}`, {
+                    cache: "no-store",
+                    redirect: "error",
+                    signal: ctrl.signal,
+                    credentials: "omit",
+                    referrerPolicy: "no-referrer"
+                });
+                if (!res.ok) return false;
+                if (res.url && !res.url.startsWith(URL_SINCRONIZACAO_TURMAS)) return false;
+
+                const lenHeader = parseInt(res.headers.get('content-length') || '0', 10);
+                if (lenHeader > LIMITE_BYTES_SYNC) return false;
+
+                const texto = await res.text();
+                if (!texto || texto.length > LIMITE_BYTES_SYNC) return false;
+
+                const dadosNuvem = JSON.parse(texto);
+                return aplicarDadosNuvem(dadosNuvem);
+            } catch (e) {
+                return false;
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        }
+
+        let recebeuViaBridge = false;
+        let aguardandoSyncManualTimer = null;
+
+        function obterTargetOriginSeguro() {
+            return (window.location.origin && window.location.origin !== 'null' && window.location.protocol !== 'file:')
+                ? window.location.origin
+                : '*';
+        }
+
+        function origemMensagemSegura(ev) {
+            if (ev.source !== window) return false;
+            return ev.origin === window.location.origin || (window.location.protocol === 'file:' && ev.origin === 'null');
+        }
+
+        function enviarPreferenciasManuaisParaBridge() {
+            try {
+                window.postMessage({
+                    canal: 'DEMA_SALVAR_PREFS_MANUAIS',
+                    prefs: exportarPreferenciasManuais()
+                }, obterTargetOriginSeguro());
+            } catch (e) {}
+        }
+        aoAlterarPreferenciasManuais = enviarPreferenciasManuaisParaBridge;
+
+        window.addEventListener('message', (ev) => {
+            if (!origemMensagemSegura(ev)) return;
+            const data = ev.data;
+            if (!data || typeof data !== 'object') return;
+
+            if (data.canal === 'DEMA_CARREGAR_PREFS_MANUAIS') {
+                recebeuViaBridge = true;
+                const aplicou = data.prefs ? aplicarPreferenciasManuaisRecebidas(data.prefs) : false;
+                if (aplicou) {
+                    aplicarEstadoMinimizacao(obterEstadoPainelMinimizado());
+                    atualizarOpcoesSelect(getInstrutorAtivo());
+                    if (boxGraficoAnalise.style.display !== 'none') {
+                        renderizarGraficoAnalise();
+                    }
+                    if (boxEditorTurmas.style.display !== 'none' && selectInstrutor.value !== 'TODAS' && instrutorValido(selectInstrutor.value)) {
+                        atualizarCamposEditor(selectInstrutor.value);
+                    }
+                } else {
+                    const pers = obterTutoresPersonalizados();
+                    const mods = obterTutoresModificados();
+                    if (pers.length > 0 || mods.length > 0 || obterEstadoPainelMinimizado()) {
+                        enviarPreferenciasManuaisParaBridge();
+                    }
+                }
+                return;
+            }
+
+            if (data.canal === 'DEMA_SYNC_TURMAS' && data.pacote) {
+                recebeuViaBridge = true;
+                aplicarDadosNuvem(data.pacote);
+                return;
+            }
+
+            if (data.canal === 'DEMA_SYNC_RESPOSTA') {
+                if (aguardandoSyncManualTimer) {
+                    clearTimeout(aguardandoSyncManualTimer);
+                    aguardandoSyncManualTimer = null;
+                }
+                if (data.pacote) {
+                    recebeuViaBridge = true;
+                    aplicarDadosNuvem(data.pacote);
+                }
+                if (data.ok) {
+                    const msg = data.mensagem || `Base sincronizada (v${infoBaseNuvem.versao}).`;
+                    atualizarStatus('sucesso', '☁️ Base Atualizada!', msg, 100);
+                } else {
+                    atualizarStatus('pronto', 'ℹ️ Base Local Mantida', data.erro || 'Nenhuma atualização nova disponível.');
+                }
+            }
+        });
+
+        btnSincronizarBase.addEventListener('click', () => {
+            atualizarStatus('executando', '🔄 Sincronizando Base...', 'Verificando atualização mais recente na nuvem...');
+            try {
+                window.postMessage({ canal: 'DEMA_SOLICITAR_SYNC' }, obterTargetOriginSeguro());
+            } catch (e) {}
+
+            if (aguardandoSyncManualTimer) clearTimeout(aguardandoSyncManualTimer);
+            aguardandoSyncManualTimer = setTimeout(async () => {
+                aguardandoSyncManualTimer = null;
+                const ok = await buscarNuvemFetchDireto();
+                if (ok) {
+                    atualizarStatus('sucesso', '☁️ Base Atualizada!', `Sincronizada via GitHub (v${infoBaseNuvem.versao}).`, 100);
+                } else {
+                    atualizarStatus('pronto', 'ℹ️ Base Mantida', `Usando v${infoBaseNuvem.versao} (sem novidade válida na nuvem).`);
+                }
+            }, recebeuViaBridge ? 11000 : 500);
+        });
+
+        // Solicita estado do bridge (background/chrome.storage) e usa fetch direto como fallback
+        try {
+            window.postMessage({ canal: 'DEMA_SOLICITAR_ESTADO_BRIDGE' }, obterTargetOriginSeguro());
+        } catch (e) {}
+        setTimeout(() => {
+            if (!recebeuViaBridge) {
+                buscarNuvemFetchDireto();
+            }
+        }, 900);
+
+        // =====================================================================
+        // BOX 1: CADASTRO DE NOVO TUTOR E ATRIBUIÇÃO DE TURMAS
+        // =====================================================================
+        const boxNovoTutor = document.createElement('div');
+        boxNovoTutor.style.cssText = 'display:none; flex-direction:column; gap:6px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:9px;';
+
+        const tituloNovoTutor = document.createElement('span');
+        tituloNovoTutor.style.cssText = 'font-size:11.5px; font-weight:bold; color:#1e40af;';
+        tituloNovoTutor.innerText = '👤+ Cadastrar Novo Tutor:';
+        boxNovoTutor.appendChild(tituloNovoTutor);
+
+        const inputNomeNovoTutor = document.createElement('input');
+        inputNomeNovoTutor.type = 'text';
+        inputNomeNovoTutor.placeholder = 'Nome do novo tutor (ex: Carlos Silva)...';
+        inputNomeNovoTutor.style.cssText = 'width:100%; box-sizing:border-box; font-size:11px; padding:6px; border:1px solid #93c5fd; border-radius:4px;';
+        boxNovoTutor.appendChild(inputNomeNovoTutor);
+
+        const lblTurmasNovoTutor = document.createElement('span');
+        lblTurmasNovoTutor.style.cssText = 'font-size:10.5px; color:#1e3a8a; font-weight:bold; margin-top:2px;';
+        lblTurmasNovoTutor.innerText = 'Turmas atribuídas (1 por linha ou separadas por espaço):';
+        boxNovoTutor.appendChild(lblTurmasNovoTutor);
+
+        const textareaTurmasNovoTutor = document.createElement('textarea');
+        textareaTurmasNovoTutor.rows = 4;
+        textareaTurmasNovoTutor.placeholder = 'Cole aqui os códigos das turmas (ex: 3872.APC02.2M.100)...';
+        textareaTurmasNovoTutor.style.cssText = 'width:100%; box-sizing:border-box; font-size:11px; font-family:monospace; padding:5px; border:1px solid #93c5fd; border-radius:4px; resize:vertical;';
+        boxNovoTutor.appendChild(textareaTurmasNovoTutor);
+
+        const linhaBotoesNovoTutor = document.createElement('div');
+        linhaBotoesNovoTutor.style.cssText = 'display:flex; gap:5px;';
+
+        const btnSalvarNovoTutor = document.createElement('button');
+        btnSalvarNovoTutor.type = 'button';
+        btnSalvarNovoTutor.innerText = '💾 Salvar Novo Tutor';
+        btnSalvarNovoTutor.style.cssText = 'flex:1; background:#16a34a; color:#fff; border:none; padding:6px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:11px;';
+
+        const btnCancelarNovoTutor = document.createElement('button');
+        btnCancelarNovoTutor.type = 'button';
+        btnCancelarNovoTutor.innerText = '✖ Cancelar';
+        btnCancelarNovoTutor.style.cssText = 'background:#cbd5e1; color:#334155; border:none; padding:6px 9px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:11px;';
+
+        btnSalvarNovoTutor.addEventListener('click', () => {
+            const nome = inputNomeNovoTutor.value;
+            const res = cadastrarNovoTutor(nome, textareaTurmasNovoTutor.value);
+            if (!res.sucesso) {
+                atualizarStatus('erro', '⚠️ Falha ao Cadastrar', res.erro);
+                inputNomeNovoTutor.focus();
+                return;
+            }
+            salvarStorageSeguro('dema_instrutor_ativo', res.nome);
+            atualizarOpcoesSelect(res.nome);
+            inputNomeNovoTutor.value = '';
+            textareaTurmasNovoTutor.value = '';
+            boxNovoTutor.style.display = 'none';
+            if (boxGraficoAnalise.style.display !== 'none') {
+                renderizarGraficoAnalise();
+            }
+            atualizarStatus('sucesso', `✅ Tutor ${res.nome} Cadastrado!`, `${res.qtdTurmas} turmas foram atribuídas e lembradas com sucesso!`, 100);
+        });
+
+        btnCancelarNovoTutor.addEventListener('click', () => {
+            boxNovoTutor.style.display = 'none';
+        });
+
+        linhaBotoesNovoTutor.appendChild(btnSalvarNovoTutor);
+        linhaBotoesNovoTutor.appendChild(btnCancelarNovoTutor);
+        boxNovoTutor.appendChild(linhaBotoesNovoTutor);
+
+        // =====================================================================
+        // BOX 2: EDITOR INLINE DE TURMAS (ADIÇÃO/REMOÇÃO MANUAL + MODO LOTE)
+        // =====================================================================
+        const boxEditorTurmas = document.createElement('div');
+        boxEditorTurmas.style.cssText = 'display:none; flex-direction:column; gap:6px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:8px;';
+
+        const topoEditorTurmas = document.createElement('div');
+        topoEditorTurmas.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:4px;';
+
+        const tituloEditorTurmas = document.createElement('span');
+        tituloEditorTurmas.style.cssText = 'font-size:11px; font-weight:bold; color:#1e293b;';
+        topoEditorTurmas.appendChild(tituloEditorTurmas);
+
+        const badgeTipoTutor = document.createElement('span');
+        badgeTipoTutor.style.cssText = 'font-size:9.5px; padding:1px 5px; border-radius:4px; font-weight:bold;';
+        topoEditorTurmas.appendChild(badgeTipoTutor);
+        boxEditorTurmas.appendChild(topoEditorTurmas);
+
+        // Linha de adição rápida manual
+        const datalistSala = document.createElement('datalist');
+        datalistSala.id = 'dema-datalist-turmas-sala';
+        boxEditorTurmas.appendChild(datalistSala);
+
+        const linhaAddManual = document.createElement('div');
+        linhaAddManual.style.cssText = 'display:flex; gap:4px; align-items:center;';
+
+        const inputAdicionarTurma = document.createElement('input');
+        inputAdicionarTurma.type = 'text';
+        inputAdicionarTurma.setAttribute('list', 'dema-datalist-turmas-sala');
+        inputAdicionarTurma.placeholder = 'Adicionar turma (ex: 3872.APC02.2M.100)...';
+        inputAdicionarTurma.style.cssText = 'flex:1; min-width:0; box-sizing:border-box; font-size:10.5px; font-family:monospace; padding:5px; border:1px solid #93c5fd; border-radius:4px; background:#fff;';
+
+        const btnAdicionarTurma = document.createElement('button');
+        btnAdicionarTurma.type = 'button';
+        btnAdicionarTurma.textContent = '➕';
+        btnAdicionarTurma.title = 'Adicionar turma manualmente (salva para os próximos dias)';
+        btnAdicionarTurma.style.cssText = 'background:#16a34a; color:#fff; border:none; padding:5px 9px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:11px;';
+
+        linhaAddManual.appendChild(inputAdicionarTurma);
+        linhaAddManual.appendChild(btnAdicionarTurma);
+        boxEditorTurmas.appendChild(linhaAddManual);
+
+        // Busca rápida dentro das turmas do tutor
+        const inputBuscaTurmaEditor = document.createElement('input');
+        inputBuscaTurmaEditor.type = 'text';
+        inputBuscaTurmaEditor.placeholder = '🔎 Filtrar códigos desta lista...';
+        inputBuscaTurmaEditor.style.cssText = 'width:100%; box-sizing:border-box; font-size:10.5px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;';
+        boxEditorTurmas.appendChild(inputBuscaTurmaEditor);
+
+        // Lista visual individual (com botão de remover em cada turma)
+        const listaVisualTurmas = document.createElement('div');
+        listaVisualTurmas.style.cssText = 'max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:3px; background:#fff; border:1px solid #cbd5e1; border-radius:4px; padding:4px;';
+        boxEditorTurmas.appendChild(listaVisualTurmas);
+
+        // Seção de turmas removidas manualmente (para desfazer remoção se desejar)
+        const boxRemovidasInfo = document.createElement('div');
+        boxRemovidasInfo.style.cssText = 'display:none; flex-direction:column; gap:3px;';
+        const btnToggleRemovidas = document.createElement('button');
+        btnToggleRemovidas.type = 'button';
+        btnToggleRemovidas.style.cssText = 'background:none; border:none; padding:2px 0; text-align:left; font-size:10px; color:#b91c1c; cursor:pointer; font-weight:bold;';
+        const listaRemovidas = document.createElement('div');
+        listaRemovidas.style.cssText = 'display:none; max-height:90px; overflow-y:auto; flex-direction:column; gap:2px; background:#fef2f2; border:1px solid #fecaca; border-radius:4px; padding:4px;';
+        btnToggleRemovidas.addEventListener('click', () => {
+            listaRemovidas.style.display = listaRemovidas.style.display === 'none' ? 'flex' : 'none';
+        });
+        boxRemovidasInfo.appendChild(btnToggleRemovidas);
+        boxRemovidasInfo.appendChild(listaRemovidas);
+        boxEditorTurmas.appendChild(boxRemovidasInfo);
+
+        // Modo edição em lote (textarea)
+        const boxEdicaoLote = document.createElement('div');
+        boxEdicaoLote.style.cssText = 'display:none; flex-direction:column; gap:4px;';
+
+        const textareaTurmas = document.createElement('textarea');
+        textareaTurmas.rows = 5;
+        textareaTurmas.placeholder = 'Insira um código de turma por linha...';
+        textareaTurmas.style.cssText = 'width:100%; box-sizing:border-box; font-size:11px; font-family:monospace; padding:5px; border:1px solid #94a3b8; border-radius:4px; resize:vertical;';
+        boxEdicaoLote.appendChild(textareaTurmas);
+
+        const btnSalvarTurmas = document.createElement('button');
+        btnSalvarTurmas.type = 'button';
+        btnSalvarTurmas.textContent = '💾 Salvar';
+        btnSalvarTurmas.style.cssText = 'width:100%; background:#2e7d32; color:#fff; border:none; padding:5px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:11px;';
+        boxEdicaoLote.appendChild(btnSalvarTurmas);
+        boxEditorTurmas.appendChild(boxEdicaoLote);
+
+        const linhaBotoesEditor = document.createElement('div');
+        linhaBotoesEditor.style.cssText = 'display:flex; gap:4px;';
+
+        const btnAlternarLote = document.createElement('button');
+        btnAlternarLote.type = 'button';
+        btnAlternarLote.textContent = '📝 Lote';
+        btnAlternarLote.title = 'Alternar para edição em texto em lote';
+        btnAlternarLote.style.cssText = 'background:#475569; color:#fff; border:none; padding:5px 7px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:10.5px;';
+
+        const btnRestaurarOuExcluir = document.createElement('button');
+        btnRestaurarOuExcluir.type = 'button';
+        btnRestaurarOuExcluir.textContent = '🔄 Padrão';
+        btnRestaurarOuExcluir.style.cssText = 'flex:1; background:#0277bd; color:#fff; border:none; padding:5px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:10.5px;';
+
+        const btnFecharEditor = document.createElement('button');
+        btnFecharEditor.type = 'button';
+        btnFecharEditor.textContent = '✖ Fechar';
+        btnFecharEditor.style.cssText = 'background:#cfd8dc; color:#37474f; border:none; padding:5px 8px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:10.5px;';
+
+        btnAlternarLote.addEventListener('click', () => {
+            const mostrandoLote = boxEdicaoLote.style.display !== 'none';
+            boxEdicaoLote.style.display = mostrandoLote ? 'none' : 'flex';
+            btnAlternarLote.textContent = mostrandoLote ? '📝 Lote' : '📋 Lista';
+            if (!mostrandoLote) textareaTurmas.focus();
+        });
+
+        function atualizarDatalistSala(setTurmasAtuais) {
+            datalistSala.replaceChildren();
+            const codsSala = new Set();
+            document.querySelectorAll('table#participants tbody tr').forEach(tr => {
+                extrairCodigosDeTexto(obterTextoLinhaParticipante(tr)).forEach(c => codsSala.add(c));
+            });
+            document.querySelectorAll('.availability_group select option').forEach(op => {
+                if (op.value && op.value !== 'choose' && op.text) {
+                    extrairCodigosDeTexto(op.text).forEach(c => codsSala.add(c));
+                }
+            });
+            const jaVistosNorm = new Set();
+            codsSala.forEach(cod => {
+                const norm = normalizarCodigoTurma(cod);
+                if (norm && !setTurmasAtuais.has(norm) && !jaVistosNorm.has(norm)) {
+                    jaVistosNorm.add(norm);
+                    const opt = document.createElement('option');
+                    opt.value = cod;
+                    datalistSala.appendChild(opt);
+                }
+            });
+        }
+
+        function atualizarCamposEditor(alvo) {
+            if (!alvo || alvo === 'TODAS' || !instrutorValido(alvo)) return;
+            const turmasAtuais = obterTurmasDoInstrutor(alvo);
+            const ehPers = ehTutorPersonalizado(alvo);
+            const deltas = !ehPers ? lerDeltasSalvos(alvo) : null;
+            const setAdicionadas = new Set((deltas && deltas.adicionadas ? deltas.adicionadas : []).map(normalizarCodigoTurma));
+            const setTurmasNorm = new Set(turmasAtuais.map(normalizarCodigoTurma));
+
+            tituloEditorTurmas.textContent = `Turmas de ${alvo} (${turmasAtuais.length}):`;
+            textareaTurmas.value = turmasAtuais.join('\n');
+            atualizarDatalistSala(setTurmasNorm);
+
+            if (ehPers) {
+                badgeTipoTutor.textContent = 'Personalizado';
+                badgeTipoTutor.style.background = '#fef3c7';
+                badgeTipoTutor.style.color = '#b45309';
+                badgeTipoTutor.style.border = '1px solid #fde68a';
+
+                btnRestaurarOuExcluir.textContent = '🗑️ Excluir';
+                btnRestaurarOuExcluir.style.background = '#c62828';
+                btnRestaurarOuExcluir.title = 'Excluir este tutor personalizado';
+            } else {
+                badgeTipoTutor.textContent = deltas && (deltas.adicionadas.length > 0 || deltas.removidas.length > 0)
+                    ? 'Editado (Salvo)'
+                    : 'Planilha Bojador';
+                badgeTipoTutor.style.background = '#e0f2fe';
+                badgeTipoTutor.style.color = '#0369a1';
+                badgeTipoTutor.style.border = '1px solid #bae6fd';
+
+                btnRestaurarOuExcluir.textContent = '🔄 Padrão';
+                btnRestaurarOuExcluir.style.background = '#0277bd';
+                btnRestaurarOuExcluir.title = 'Restaurar turmas originais da planilha';
+            }
+
+            if (turmasAtuais.length > 6) {
+                inputBuscaTurmaEditor.style.display = 'block';
+            } else {
+                inputBuscaTurmaEditor.style.display = 'none';
+                inputBuscaTurmaEditor.value = '';
+            }
+            const filtro = (turmasAtuais.length > 6 ? inputBuscaTurmaEditor.value : '').trim().toUpperCase();
+
+            listaVisualTurmas.replaceChildren();
+            const filtradas = filtro
+                ? turmasAtuais.filter(c => c.toUpperCase().includes(filtro))
+                : turmasAtuais;
+
+            if (filtradas.length === 0) {
+                const vazio = document.createElement('div');
+                vazio.style.cssText = 'font-size:10.5px; color:#64748b; text-align:center; padding:8px;';
+                vazio.textContent = turmasAtuais.length === 0
+                    ? 'Nenhuma turma ativa para este tutor.'
+                    : 'Nenhuma turma encontrada para este filtro.';
+                listaVisualTurmas.appendChild(vazio);
+            } else {
+                filtradas.forEach(cod => {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:4px; padding:2px 4px; border-bottom:1px solid #f1f5f9; font-size:10.5px;';
+
+                    const esq = document.createElement('div');
+                    esq.style.cssText = 'display:flex; align-items:center; gap:4px; min-width:0; flex:1;';
+
+                    const icTurno = document.createElement('span');
+                    icTurno.textContent = REGEX_MANHA.test(cod) ? '☀️' : (REGEX_TARDE.test(cod) ? '🌇' : '📘');
+                    esq.appendChild(icTurno);
+
+                    const spCod = document.createElement('span');
+                    spCod.style.cssText = 'font-family:monospace; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+                    spCod.textContent = cod;
+                    esq.appendChild(spCod);
+
+                    if (setAdicionadas.has(normalizarCodigoTurma(cod))) {
+                        const tagManual = document.createElement('span');
+                        tagManual.textContent = 'Manual';
+                        tagManual.style.cssText = 'font-size:8.5px; background:#dcfce7; color:#166534; padding:0 4px; border-radius:3px; font-weight:bold;';
+                        esq.appendChild(tagManual);
+                    }
+
+                    const btnRemItem = document.createElement('button');
+                    btnRemItem.type = 'button';
+                    btnRemItem.textContent = '✖';
+                    btnRemItem.title = `Remover turma ${cod} manualmente`;
+                    btnRemItem.setAttribute('data-remove-turma', cod);
+                    btnRemItem.style.cssText = 'background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; border-radius:3px; cursor:pointer; font-size:10px; font-weight:bold; padding:1px 5px; flex-shrink:0;';
+                    btnRemItem.addEventListener('click', () => {
+                        const res = removerTurmaDoInstrutor(alvo, cod);
+                        if (res.sucesso) {
+                            atualizarOpcoesSelect(alvo);
+                            atualizarCamposEditor(alvo);
+                            if (boxGraficoAnalise.style.display !== 'none') renderizarGraficoAnalise();
+                            atualizarStatus('sucesso', '🗑️ Turma Removida!', `${cod} removida de ${alvo} (${res.total} restantes, salvo para os demais dias).`);
+                        }
+                    });
+
+                    row.appendChild(esq);
+                    row.appendChild(btnRemItem);
+                    listaVisualTurmas.appendChild(row);
+                });
+            }
+
+            // Exibe turmas padrão removidas manualmente com opção de restaurar
+            const remLista = deltas && Array.isArray(deltas.removidas) ? deltas.removidas : [];
+            if (!ehPers && remLista.length > 0) {
+                boxRemovidasInfo.style.display = 'flex';
+                btnToggleRemovidas.textContent = `🗑️ ${remLista.length} turma(s) removida(s) manualmente (clique para ver/restaurar)`;
+                listaRemovidas.replaceChildren();
+                remLista.forEach(codRem => {
+                    const rItem = document.createElement('div');
+                    rItem.style.cssText = 'display:flex; justify-content:space-between; align-items:center; font-size:10px; font-family:monospace; color:#991b1b;';
+                    const tx = document.createElement('span');
+                    tx.textContent = codRem;
+                    const btnDesf = document.createElement('button');
+                    btnDesf.type = 'button';
+                    btnDesf.textContent = '↩️';
+                    btnDesf.title = `Restaurar ${codRem}`;
+                    btnDesf.style.cssText = 'background:#fff; color:#15803d; border:1px solid #bbf7d0; border-radius:3px; cursor:pointer; font-size:10px; padding:0 5px;';
+                    btnDesf.addEventListener('click', () => {
+                        const res = adicionarTurmasAoInstrutor(alvo, [codRem]);
+                        if (res.sucesso) {
+                            atualizarOpcoesSelect(alvo);
+                            atualizarCamposEditor(alvo);
+                            if (boxGraficoAnalise.style.display !== 'none') renderizarGraficoAnalise();
+                            atualizarStatus('sucesso', '↩️ Turma Restaurada!', `${codRem} reativada em ${alvo}.`);
+                        }
+                    });
+                    rItem.appendChild(tx);
+                    rItem.appendChild(btnDesf);
+                    listaRemovidas.appendChild(rItem);
+                });
+            } else {
+                boxRemovidasInfo.style.display = 'none';
+                listaRemovidas.style.display = 'none';
+            }
+        }
+
+        function executarAdicaoManual() {
+            const alvo = selectInstrutor.value;
+            if (!instrutorValido(alvo)) return;
+            const valor = (inputAdicionarTurma.value || '').trim();
+            if (!valor) {
+                inputAdicionarTurma.focus();
+                return;
+            }
+            const res = adicionarTurmasAoInstrutor(alvo, valor);
+            if (!res.sucesso) {
+                atualizarStatus('erro', '⚠️ Código Inválido', res.erro);
+                inputAdicionarTurma.focus();
+                return;
+            }
+            inputAdicionarTurma.value = '';
+            atualizarOpcoesSelect(alvo);
+            atualizarCamposEditor(alvo);
+            if (boxGraficoAnalise.style.display !== 'none') renderizarGraficoAnalise();
+            if (res.qtdAdicionadas === 0) {
+                atualizarStatus('pronto', 'ℹ️ Turma Já Presente', `Essa turma já fazia parte da lista de ${alvo}.`);
+            } else {
+                atualizarStatus('sucesso', '✅ Turma Adicionada!', `+${res.qtdAdicionadas} turma(s) salva(s) em ${alvo} (${res.total} total) para os próximos dias.`, 100);
+            }
+        }
+
+        btnAdicionarTurma.addEventListener('click', executarAdicaoManual);
+        inputAdicionarTurma.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                executarAdicaoManual();
+            }
+        });
+        inputBuscaTurmaEditor.addEventListener('input', () => {
+            const alvo = selectInstrutor.value;
+            if (alvo && alvo !== 'TODAS') atualizarCamposEditor(alvo);
+        });
+
+        btnSalvarTurmas.addEventListener('click', () => {
+            const alvo = selectInstrutor.value;
+            if (!instrutorValido(alvo)) return;
+            const textoBruto = textareaTurmas.value.trim();
+            const limpas = sanitizarListaTurmas(textoBruto);
+            if (textoBruto.length > 0 && limpas.length === 0) {
+                atualizarStatus('erro', '⚠️ Códigos Inválidos', 'Nenhum código de turma válido foi reconhecido. Nenhuma alteração foi salva.');
+                textareaTurmas.focus();
+                return;
+            }
+            salvarTurmasDoInstrutor(alvo, limpas);
+            atualizarOpcoesSelect(alvo);
+            atualizarCamposEditor(alvo);
+            boxEditorTurmas.style.display = 'none';
+            if (boxGraficoAnalise.style.display !== 'none') {
+                renderizarGraficoAnalise();
+            }
+            atualizarStatus('sucesso', '✅ Turmas Salvas!', `${alvo} agora possui ${limpas.length} turmas salvas e lembradas.`, 100);
+        });
+
+        btnRestaurarOuExcluir.addEventListener('click', () => {
+            const alvo = selectInstrutor.value;
+            if (!instrutorValido(alvo)) return;
+            if (ehTutorPersonalizado(alvo)) {
+                const confirma = confirm(`Deseja realmente remover o tutor personalizado "${alvo}" e todas as suas turmas?`);
+                if (confirma) {
+                    excluirTutorPersonalizado(alvo);
+                    atualizarOpcoesSelect('TODAS');
+                    boxEditorTurmas.style.display = 'none';
+                    if (boxGraficoAnalise.style.display !== 'none') {
+                        renderizarGraficoAnalise();
+                    }
+                    atualizarStatus('sucesso', '🗑️ Tutor Excluído', `O tutor "${alvo}" foi removido com sucesso.`);
+                }
+            } else {
+                restaurarPadraoInstrutor(alvo);
+                atualizarOpcoesSelect(alvo);
+                atualizarCamposEditor(alvo);
+                boxEditorTurmas.style.display = 'none';
+                if (boxGraficoAnalise.style.display !== 'none') {
+                    renderizarGraficoAnalise();
+                }
+                const turmasRestauradas = obterTurmasDoInstrutor(alvo);
+                atualizarStatus('sucesso', '🔄 Padrão Restaurado', `Lista de ${alvo} restaurada para as ${turmasRestauradas.length} turmas originais.`);
+            }
+        });
+
+        btnFecharEditor.addEventListener('click', () => {
+            boxEditorTurmas.style.display = 'none';
+        });
+
+        linhaBotoesEditor.appendChild(btnAlternarLote);
+        linhaBotoesEditor.appendChild(btnRestaurarOuExcluir);
+        linhaBotoesEditor.appendChild(btnFecharEditor);
+        boxEditorTurmas.appendChild(linhaBotoesEditor);
+
+        // =====================================================================
+        // BOX 3: PAINEL DO GRÁFICO DE ANÁLISE AUTOMÁTICO (SALA ATUAL + PLANILHA)
+        // =====================================================================
+        const boxGraficoAnalise = document.createElement('div');
+        boxGraficoAnalise.style.cssText = 'display:none; flex-direction:column; gap:6px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:9px; font-size:11px; color:#1e293b;';
+
+        function criarBarraProporcional(pctManha, pctTarde, corM = '#001ae6', corV = '#e65100') {
+            const trilha = document.createElement('div');
+            trilha.style.cssText = 'width:100%; height:8px; background:#e2e8f0; border-radius:4px; overflow:hidden; display:flex;';
+            const fatiaM = document.createElement('div');
+            fatiaM.style.cssText = `width:${pctManha}%; height:100%; background:${corM}; transition:width 0.25s ease;`;
+            const fatiaV = document.createElement('div');
+            fatiaV.style.cssText = `width:${pctTarde}%; height:100%; background:${corV}; transition:width 0.25s ease;`;
+            trilha.appendChild(fatiaM);
+            trilha.appendChild(fatiaV);
+            return trilha;
+        }
+
+        function renderizarGraficoAnalise() {
+            boxGraficoAnalise.replaceChildren();
+            const dados = coletarDadosAnalise();
+            const instrutorSelecionado = getInstrutorAtivo();
+
+            const topoGraf = document.createElement('div');
+            topoGraf.style.cssText = 'display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:4px;';
+            const titGraf = document.createElement('strong');
+            titGraf.style.cssText = 'color:#0f172a; font-size:11.5px;';
+            titGraf.innerText = '📊 Gráfico de Análise Automático';
+            const btnFecharGraf = document.createElement('button');
+            btnFecharGraf.type = 'button';
+            btnFecharGraf.innerText = '✖';
+            btnFecharGraf.style.cssText = 'background:none; border:none; cursor:pointer; color:#64748b; font-weight:bold; font-size:12px;';
+            btnFecharGraf.addEventListener('click', () => { boxGraficoAnalise.style.display = 'none'; });
+            topoGraf.appendChild(titGraf);
+            topoGraf.appendChild(btnFecharGraf);
+            boxGraficoAnalise.appendChild(topoGraf);
+
+            // 1. Seção da Sala Atual
+            if (dados.temDadosSala) {
+                const cardSala = document.createElement('div');
+                cardSala.style.cssText = 'background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:7px; display:flex; flex-direction:column; gap:5px;';
+
+                const subSala = document.createElement('div');
+                subSala.style.cssText = 'font-weight:bold; color:#1e3a8a; font-size:10.5px;';
+                subSala.innerText = `📍 ${dados.tipoFonte}`;
+                cardSala.appendChild(subSala);
+
+                const pctM = Math.round((dados.manhaSala / dados.totalSala) * 100);
+                const pctV = 100 - pctM;
+
+                const legendaTurno = document.createElement('div');
+                legendaTurno.style.cssText = 'display:flex; justify-content:space-between; font-size:10.5px; font-weight:bold;';
+                const spM = document.createElement('span');
+                spM.style.color = '#001ae6';
+                spM.innerText = `☀️ Manhã: ${dados.manhaSala} (${pctM}%)`;
+                const spV = document.createElement('span');
+                spV.style.color = '#e65100';
+                spV.innerText = `🌇 Tarde: ${dados.tardeSala} (${pctV}%)`;
+                legendaTurno.appendChild(spM);
+                legendaTurno.appendChild(spV);
+                cardSala.appendChild(legendaTurno);
+                cardSala.appendChild(criarBarraProporcional(pctM, pctV));
+
+                const diasAtivos = [
+                    { k: 0, rotulo: 'Diário (.0)' },
+                    { k: 1, rotulo: 'Outros (.1)' },
+                    { k: 2, rotulo: '2ª (.2)' },
+                    { k: 3, rotulo: '3ª (.3)' },
+                    { k: 4, rotulo: '4ª (.4)' },
+                    { k: 5, rotulo: '5ª (.5)' },
+                    { k: 6, rotulo: '6ª (.6)' }
+                ].filter(d => dados.porDiaSala[d.k] > 0);
+
+                if (diasAtivos.length > 0) {
+                    const linhaDias = document.createElement('div');
+                    linhaDias.style.cssText = 'display:flex; flex-wrap:wrap; gap:3px; margin-top:2px;';
+                    diasAtivos.forEach(d => {
+                        const badge = document.createElement('span');
+                        badge.style.cssText = 'background:#eff6ff; border:1px solid #bfdbfe; color:#1d4ed8; border-radius:4px; padding:1px 5px; font-size:9.5px; font-weight:bold;';
+                        badge.innerText = `${d.rotulo}: ${dados.porDiaSala[d.k]}`;
+                        linhaDias.appendChild(badge);
+                    });
+                    cardSala.appendChild(linhaDias);
+                }
+
+                boxGraficoAnalise.appendChild(cardSala);
+            }
+
+            // 2. Gráfico de Barras por Instrutor / Tutor
+            const cardEquipe = document.createElement('div');
+            cardEquipe.style.cssText = 'background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:7px; display:flex; flex-direction:column; gap:4px;';
+
+            const titEquipe = document.createElement('div');
+            titEquipe.style.cssText = 'font-weight:bold; color:#0f172a; font-size:10.5px; margin-bottom:2px;';
+            titEquipe.innerText = '👥 Turmas por Tutor (Bojador + Personalizados)';
+            cardEquipe.appendChild(titEquipe);
+
+            const maxTurmas = Math.max(...dados.resumoInstrutoresPlanilha.map(i => i.total), 1);
+
+            dados.resumoInstrutoresPlanilha.forEach(item => {
+                const blocoInst = document.createElement('div');
+                const ehAtivo = instrutorSelecionado === item.nome;
+                blocoInst.style.cssText = `display:flex; flex-direction:column; gap:2px; padding:3px 4px; border-radius:4px; cursor:pointer; background:${ehAtivo ? '#eef2ff' : 'transparent'}; border:${ehAtivo ? '1px solid #818cf8' : '1px solid transparent'};`;
+                blocoInst.title = 'Clique para filtrar por ' + item.nome;
+                blocoInst.addEventListener('click', () => {
+                    selectInstrutor.value = item.nome;
+                    selectInstrutor.dispatchEvent(new Event('change', { bubbles: true }));
+                });
+
+                const cabInst = document.createElement('div');
+                cabInst.style.cssText = 'display:flex; justify-content:space-between; font-size:10px;';
+                const nm = document.createElement('span');
+                nm.style.fontWeight = ehAtivo ? 'bold' : 'normal';
+                nm.innerText = `${item.ehPersonalizado ? '⭐ ' : ''}${item.nome} (${item.m}M / ${item.v}V)`;
+                const DirInfo = document.createElement('span');
+                DirInfo.style.fontWeight = 'bold';
+                DirInfo.style.color = item.naSala > 0 ? '#15803d' : '#475569';
+                DirInfo.innerText = dados.temDadosSala
+                    ? `${item.total} pl. • ${item.naSala} na sala`
+                    : `${item.total} turmas`;
+                cabInst.appendChild(nm);
+                cabInst.appendChild(DirInfo);
+
+                const barraBg = document.createElement('div');
+                barraBg.style.cssText = 'width:100%; height:6px; background:#f1f5f9; border-radius:3px; overflow:hidden; display:flex;';
+                const largM = Math.round((item.m / maxTurmas) * 100);
+                const largV = Math.round((item.v / maxTurmas) * 100);
+                const bM = document.createElement('div');
+                bM.style.cssText = `width:${largM}%; height:100%; background:#001ae6;`;
+                const bV = document.createElement('div');
+                bV.style.cssText = `width:${largV}%; height:100%; background:#e65100;`;
+                barraBg.appendChild(bM);
+                barraBg.appendChild(bV);
+
+                blocoInst.appendChild(cabInst);
+                blocoInst.appendChild(barraBg);
+                cardEquipe.appendChild(blocoInst);
+            });
+
+            boxGraficoAnalise.appendChild(cardEquipe);
+
+            // 3. Resumo dos 9 Módulos e Janelas Pedagógicas
+            const cardModulos = document.createElement('div');
+            cardModulos.style.cssText = 'background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:7px; display:flex; flex-direction:column; gap:3px;';
+            const titMod = document.createElement('div');
+            titMod.style.cssText = 'font-weight:bold; color:#0f172a; font-size:10.5px; margin-bottom:2px;';
+            titMod.innerText = '📚 Módulos e Janelas Pedagógicas (.xlsx)';
+            cardModulos.appendChild(titMod);
+
+            RESUMO_MODULOS_PLANILHA.forEach(m => {
+                const ln = document.createElement('div');
+                ln.style.cssText = 'display:flex; justify-content:space-between; font-size:9.5px; border-bottom:1px dashed #f1f5f9; padding-bottom:2px;';
+                ln.title = `Janela: ${m.janela}`;
+                const esq = document.createElement('span');
+                esq.innerText = `${m.modulo}:`;
+                const dir = document.createElement('strong');
+                dir.style.color = '#1e3a8a';
+                dir.innerText = `${m.total} (${m.tutores})`;
+                ln.appendChild(esq);
+                ln.appendChild(dir);
+                cardModulos.appendChild(ln);
+            });
+            boxGraficoAnalise.appendChild(cardModulos);
+        }
+
+        // =====================================================================
+        // LINHA DE FERRAMENTAS: NOVO TUTOR | EDITAR TURMAS | GRÁFICO
+        // =====================================================================
+        const linhaFerramentas = document.createElement('div');
+        linhaFerramentas.style.cssText = 'display:flex; gap:4px;';
+
+        const btnAbrirNovoTutor = document.createElement('button');
+        btnAbrirNovoTutor.type = 'button';
+        btnAbrirNovoTutor.innerText = '👤+ Novo Tutor';
+        btnAbrirNovoTutor.style.cssText = 'flex:1; background:#f0fdf4; color:#166534; border:1px solid #bbf7d0; padding:6px 4px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:10.5px; text-align:center;';
+        btnAbrirNovoTutor.addEventListener('click', () => {
+            const aberto = boxNovoTutor.style.display !== 'none';
+            if (aberto) {
+                boxNovoTutor.style.display = 'none';
+            } else {
+                boxEditorTurmas.style.display = 'none';
+                boxGraficoAnalise.style.display = 'none';
+                boxNovoTutor.style.display = 'flex';
+                inputNomeNovoTutor.focus();
+            }
+        });
+
+        const btnGerenciarTurmas = document.createElement('button');
+        btnGerenciarTurmas.type = 'button';
+        btnGerenciarTurmas.innerText = '✏️ Editar Turmas';
+        btnGerenciarTurmas.style.cssText = 'flex:1; background:#f8fafc; color:#1e293b; border:1px solid #cbd5e1; padding:6px 4px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:10.5px; text-align:center;';
+        btnGerenciarTurmas.addEventListener('click', () => {
+            const alvo = selectInstrutor.value;
+            if (alvo === 'TODAS' || !instrutorValido(alvo)) {
+                atualizarStatus('erro', '⚠️ Selecione um Tutor', 'Escolha o tutor no menu acima para editar ou use "👤+ Novo Tutor".');
+                selectInstrutor.focus();
+                return;
+            }
+            const aberto = boxEditorTurmas.style.display !== 'none';
+            if (aberto) {
+                boxEditorTurmas.style.display = 'none';
+            } else {
+                boxNovoTutor.style.display = 'none';
+                boxGraficoAnalise.style.display = 'none';
+                atualizarCamposEditor(alvo);
+                boxEditorTurmas.style.display = 'flex';
+                inputAdicionarTurma.focus();
+            }
+        });
+
+        const btnGraficoAnalise = document.createElement('button');
+        btnGraficoAnalise.type = 'button';
+        btnGraficoAnalise.innerText = '📊 Gráfico';
+        btnGraficoAnalise.style.cssText = 'flex:1; background:#e8eaf6; color:#001ae6; border:1px solid #9fa8da; padding:6px 4px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:10.5px; text-align:center;';
+        btnGraficoAnalise.addEventListener('click', () => {
+            const aberto = boxGraficoAnalise.style.display !== 'none';
+            if (aberto) {
+                boxGraficoAnalise.style.display = 'none';
+            } else {
+                boxNovoTutor.style.display = 'none';
+                boxEditorTurmas.style.display = 'none';
+                renderizarGraficoAnalise();
+                boxGraficoAnalise.style.display = 'flex';
+                atualizarStatus('sucesso', '📊 Análise Atualizada', 'Gráfico gerado com dados da sala e da equipe.');
+            }
+        });
+
+        linhaFerramentas.appendChild(btnAbrirNovoTutor);
+        linhaFerramentas.appendChild(btnGerenciarTurmas);
+        linhaFerramentas.appendChild(btnGraficoAnalise);
+
+        corpo.appendChild(linhaFerramentas);
+        corpo.appendChild(boxNovoTutor);
+        corpo.appendChild(boxEditorTurmas);
+        corpo.appendChild(boxGraficoAnalise);
+
+        function validarDataCalendario(ano, mes, dia) {
+            if (!Number.isInteger(ano) || !Number.isInteger(mes) || !Number.isInteger(dia)) return null;
+            if (ano < 2000 || ano > 2100 || mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+            const obj = new Date(ano, mes - 1, dia);
+            if (obj.getFullYear() !== ano || obj.getMonth() !== mes - 1 || obj.getDate() !== dia) return null;
+            return { ano, mes, dia, obj };
+        }
+
+        const hj = new Date();
+        let dataPainelISO = `${hj.getFullYear()}-${String(hj.getMonth() + 1).padStart(2, '0')}-${String(hj.getDate()).padStart(2, '0')}`;
+        const inputsDataPainel = [];
+
+        function criarInputDataPainel() {
+            const inp = document.createElement('input');
+            inp.type = 'date';
+            inp.value = dataPainelISO;
+            inp.style.cssText = 'padding:6px 4px; border:1px solid #1565c0; border-radius:6px; font-size:11.5px; font-weight:bold; color:#1565c0; width:115px;';
+            inp.addEventListener('change', () => {
+                dataPainelISO = inp.value || '';
+                inputsDataPainel.forEach(outro => {
+                    if (outro !== inp) outro.value = dataPainelISO;
+                });
+                const dt = obterDataDoPainel();
+                const codDia = obterCodigoDiaDeData(dt.obj);
+                atualizarStatus('pronto', `📅 Data: ${dt.dia}/${dt.mes}/${dt.ano}`, `Dia de referência: ${NOMES_DIAS[codDia] || '2ª Feira'} (+ .0M/.0V).`);
+            });
+            inputsDataPainel.push(inp);
+            return inp;
+        }
+
+        function obterDataDoPainel(apenasSeValida = false) {
+            const p = (dataPainelISO || '').split('-');
+            if (p.length === 3) {
+                const a = parseInt(p[0], 10), m = parseInt(p[1], 10), d = parseInt(p[2], 10);
+                const validada = validarDataCalendario(a, m, d);
+                if (validada) return validada;
+            }
+            if (apenasSeValida) return null;
+            const agora = new Date();
+            return { ano: agora.getFullYear(), mes: agora.getMonth() + 1, dia: agora.getDate(), obj: agora };
+        }
+
+        const botoesAcao = [];
+        let operacaoEmAndamento = false;
+
+        async function executarComTrava(fn) {
+            if (operacaoEmAndamento) return;
+            operacaoEmAndamento = true;
+            botoesAcao.forEach(b => {
+                b.disabled = true;
+                b.style.opacity = '0.65';
+                b.style.cursor = 'wait';
+            });
+            try {
+                await fn();
+            } catch (err) {
+                console.error('[Assistente Moodle Demà] Erro durante execução:', err);
+                atualizarStatus('erro', '❌ Erro Inesperado', 'Ocorreu uma falha durante a operação. Tente novamente.', 100);
+            } finally {
+                operacaoEmAndamento = false;
+                botoesAcao.forEach(b => {
+                    b.disabled = false;
+                    b.style.opacity = '1';
+                    b.style.cursor = 'pointer';
+                });
+            }
+        }
+
+        const criarBotao = (texto, corFundo, corTexto = '#fff') => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = texto;
+            btn.style.cssText = `background:${corFundo}; color:${corTexto}; border:none; padding:8px 10px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:12px; text-align:center; width:100%; transition:0.2s;`;
+            botoesAcao.push(btn);
+            return btn;
+        };
+
+        // =====================================================================
+        // MÓDULO 1: ABA DE PARTICIPANTES (SELEÇÃO PRECISA + ABERTURA DE MENSAGEM)
+        // =====================================================================
+        if (tabelaParticipantes) {
+            const inputDatePart = criarInputDataPainel();
+            const linhaDataPart = document.createElement('div');
+            linhaDataPart.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px;';
+            const lblDataPart = document.createElement('span');
+            lblDataPart.textContent = 'Data da Aula / Filtro:';
+            lblDataPart.style.cssText = 'font-size:11px; color:#555; font-weight:bold;';
+            inputDatePart.style.flex = '1';
+            linhaDataPart.appendChild(lblDataPart);
+            linhaDataPart.appendChild(inputDatePart);
+            corpo.appendChild(linhaDataPart);
+
+            function filtrarRaizesModal(els) {
+                return els.filter(el => !els.some(outro => outro !== el && outro.contains(el)));
+            }
+
+            function removerCaixasDuplicadas() {
+                const todosModais = Array.from(document.querySelectorAll('[data-region="modal-container"], .modal.show'));
+                const raizesModais = filtrarRaizesModal(todosModais);
+                if (raizesModais.length > 1) {
+                    const comTextarea = raizesModais.filter(m => m.querySelector('textarea, [data-region="send-message-txt"]'));
+                    const principal = comTextarea[0] || raizesModais[0];
+                    raizesModais.forEach(m => {
+                        if (m !== principal) m.remove();
+                    });
+                }
+                const todosBackdrops = Array.from(document.querySelectorAll('[data-region="modal-backdrop"], .modal-backdrop'));
+                const raizesBackdrops = filtrarRaizesModal(todosBackdrops);
+                if (raizesBackdrops.length > 1) {
+                    for (let i = 1; i < raizesBackdrops.length; i++) raizesBackdrops[i].remove();
+                }
+            }
+
+            async function acionarParticipantes(regexTurno, nomeTurno) {
+                const t0 = performance.now();
+                const dtPainel = obterDataDoPainel();
+                const codigoDiaAlvo = obterCodigoDiaDeData(dtPainel.obj);
+
+                fecharBarraLateralEsquerdaMoodle(true);
+                atualizarStatus('executando', `⏳ Filtrando ${nomeTurno}...`, 'Expandindo lista completa de participantes...', 25);
+
+                const btnMostrar = document.querySelector('a[data-action="showcount"]');
+                if (btnMostrar) {
+                    const hrefBtn = (btnMostrar.getAttribute('href') || '').toLowerCase();
+                    const textoBtn = (btnMostrar.textContent || '').toLowerCase();
+                    const pageSizeAttr = btnMostrar.getAttribute('data-target-page-size');
+                    const jaExpandido = hrefBtn.includes('perpage=20') ||
+                        textoBtn.includes('por página') ||
+                        textoBtn.includes('per page') ||
+                        (pageSizeAttr && parseInt(pageSizeAttr, 10) <= 20);
+
+                    if (!jaExpandido) {
+                        const antes = document.querySelectorAll('table#participants tbody tr').length;
+                        btnMostrar.click();
+                        for (let i = 0; i < 35; i++) {
+                            await new Promise(r => setTimeout(r, 200));
+                            const overlayAtivo = document.querySelector('[data-region="overlay-icon-container"]:not(.hidden):not(.d-none)');
+                            const agoraQtd = document.querySelectorAll('table#participants tbody tr').length;
+                            const btnAtual = document.querySelector('a[data-action="showcount"]');
+                            const hrefAtual = btnAtual ? (btnAtual.getAttribute('href') || '').toLowerCase() : '';
+                            const sizeAtual = btnAtual ? btnAtual.getAttribute('data-target-page-size') : null;
+                            const mudouParaExpandido = !btnAtual || hrefAtual.includes('perpage=20') || (sizeAtual && parseInt(sizeAtual, 10) <= 20);
+                            if ((agoraQtd > antes || mudouParaExpandido) && !overlayAtivo) break;
+                        }
+                        await new Promise(r => setTimeout(r, 400));
+                    }
+                }
+
+                atualizarStatus('executando', `⏳ Selecionando Jovens...`, `Verificando turmas do turno ${nomeTurno}...`, 60);
+
+                const linhas = Array.from(document.querySelectorAll('table#participants tbody tr'));
+                const textosLinhas = linhas.map(obterTextoLinhaParticipante);
+                const contextoSala = resolverContextoInstrutorNaSala(textosLinhas);
+
+                const selecionarNasLinhas = (usarDiaDaSemana) => {
+                    let cont = 0;
+                    linhas.forEach((linha, idx) => {
+                        const cb = linha.querySelector('input[type="checkbox"]');
+                        if (!cb || cb.disabled) return;
+                        const pertence = correspondeAoFiltro(textosLinhas[idx], regexTurno, codigoDiaAlvo, usarDiaDaSemana, contextoSala.setAtivo);
+                        if (cb.checked !== pertence) cb.click();
+                        if (pertence) cont++;
+                    });
+                    return cont;
+                };
+
+                let marcados = selecionarNasLinhas(true);
+                let usouFallbackSemana = false;
+
+                if (marcados === 0) {
+                    marcados = selecionarNasLinhas(false);
+                    if (marcados > 0) usouFallbackSemana = true;
+                }
+
+                if (boxGraficoAnalise.style.display !== 'none') {
+                    renderizarGraficoAnalise();
+                }
+
+                if (marcados === 0) {
+                    atualizarStatus('erro', '❌ Nenhum Jovem Encontrado', `Não há alunos de ${nomeTurno} para o filtro atual.`, 100);
+                    return;
+                }
+
+                atualizarStatus('executando', '⏳ Abrindo Caixa de Mensagem...', `${marcados} jovens marcados. Acionando janela...`, 85);
+                await new Promise(r => setTimeout(r, 350));
+
+                const menuAcoes = document.querySelector('select#formactionid, select[name="formaction"]');
+                if (menuAcoes) {
+                    menuAcoes.disabled = false;
+                    const opMsg = Array.from(menuAcoes.options).find(x => x.value.includes('messageselect') || x.text.toLowerCase().includes('mensagem'));
+                    if (opMsg) {
+                        menuAcoes.focus();
+                        menuAcoes.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+                        menuAcoes.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+                        menuAcoes.selectedIndex = 0;
+                        menuAcoes.value = '';
+                        menuAcoes.dispatchEvent(new Event('change', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 100));
+
+                        menuAcoes.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+                        menuAcoes.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+                        menuAcoes.value = opMsg.value;
+                        opMsg.selected = true;
+                        menuAcoes.dispatchEvent(new Event('input', { bubbles: true }));
+                        menuAcoes.dispatchEvent(new Event('change', { bubbles: true }));
+                        menuAcoes.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+                        menuAcoes.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+
+                        await new Promise(r => setTimeout(r, 300));
+                        if (!document.querySelector('.modal textarea, textarea[data-region="send-message-txt"], [data-region="modal-container"]')) {
+                            menuAcoes.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                            menuAcoes.blur();
+                            menuAcoes.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+                            menuAcoes.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+                        }
+                    }
+                }
+
+                let caixaAbriu = false;
+                for (let tentativa = 0; tentativa < 12; tentativa++) {
+                    removerCaixasDuplicadas();
+                    const tx = document.querySelector('.modal textarea, textarea[data-region="send-message-txt"]');
+                    if (tx) {
+                        tx.click();
+                        tx.focus();
+                        caixaAbriu = true;
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, 120));
+                }
+
+                setTimeout(removerCaixasDuplicadas, 250);
+                setTimeout(removerCaixasDuplicadas, 600);
+
+                const duracao = ((performance.now() - t0) / 1000).toFixed(1);
+                const infoDia = usouFallbackSemana ? 'Todas da sala' : (NOMES_DIAS[codigoDiaAlvo] || 'Dia atual');
+                const infoSubst = contextoSala.substitutoDe ? ` • Subst. ${contextoSala.substitutoDe}` : '';
+
+                if (caixaAbriu) {
+                    atualizarStatus('sucesso', `✅ Deu Certo! (${duracao}s)`, `${marcados} jovens marcados (${infoDia}${infoSubst}) e caixa aberta!`, 100);
+                } else {
+                    if (menuAcoes) menuAcoes.selectedIndex = 0;
+                    atualizarStatus('sucesso', `✅ ${marcados} Jovens Marcados (${duracao}s)`, `Seleção concluída (${infoDia}${infoSubst})! Escolha "Enviar uma mensagem" abaixo.`, 100);
+                }
+            }
+
+            const linhaBotoesTurno = document.createElement('div');
+            linhaBotoesTurno.style.cssText = 'display:flex; gap:6px; margin-top:2px;';
+
+            const btnM = criarBotao('☀️ Manhã (M)', '#001ae6');
+            btnM.addEventListener('click', () => executarComTrava(() => acionarParticipantes(REGEX_MANHA, 'Manhã (M)')));
+
+            const btnV = criarBotao('🌇 Tarde (V)', '#e65100');
+            btnV.addEventListener('click', () => executarComTrava(() => acionarParticipantes(REGEX_TARDE, 'Tarde (V)')));
+
+            linhaBotoesTurno.appendChild(btnM);
+            linhaBotoesTurno.appendChild(btnV);
+            corpo.appendChild(linhaBotoesTurno);
+        }
+
+        // =====================================================================
+        // MÓDULO 2: SEÇÃO RESTRINGIR ACESSO (CRIAÇÃO INICIAL + GRUPOS + DATAS)
+        // =====================================================================
+        if (secaoRestricoes) {
+            let ultimaDataEscolhida = null;
+            const inputDateRestr = criarInputDataPainel();
+
+            const linhaData = document.createElement('div');
+            linhaData.style.cssText = 'display:flex; gap:5px; align-items:center;';
+
+            // Se o usuário editar manualmente uma data no Moodle, não sobrescrever no submit
+            document.addEventListener('change', (ev) => {
+                if (ev.isTrusted && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('.availability_date')) {
+                    ultimaDataEscolhida = null;
+                }
+            }, true);
+
+            async function expandirSecaoRestricoesSeFechada() {
+                const fieldset = document.querySelector('#id_availabilityconditionsheader');
+                if (fieldset && fieldset.classList.contains('collapsed')) {
+                    const toggler = fieldset.querySelector('a.fheader, .ftoggler a, legend a, [data-toggle="collapse"]');
+                    if (toggler) {
+                        toggler.click();
+                        await new Promise(r => setTimeout(r, 250));
+                    } else {
+                        fieldset.classList.remove('collapsed');
+                    }
+                }
+            }
+
+            async function aguardarListaDisponibilidade() {
+                for (let i = 0; i < 20; i++) {
+                    const rl = document.querySelector('.availability-field .availability-list') || document.querySelector('.availability-list');
+                    if (rl) return rl;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                return document.querySelector('.availability-field .availability-list') || document.querySelector('.availability-list');
+            }
+
+            const REGEX_MESES = /janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|january|february|march|april|may|june|july|august|september|october|november|december/i;
+
+            function definirSelectPorNumero(selectEl, numAlvo) {
+                if (!selectEl || numAlvo === null || numAlvo === undefined || Number.isNaN(numAlvo)) return false;
+                const op = Array.from(selectEl.options).find(o => parseInt(o.value, 10) === numAlvo || parseInt(o.text, 10) === numAlvo);
+                if (op) {
+                    selectEl.value = op.value;
+                    op.selected = true;
+                    return true;
+                }
+                return false;
+            }
+
+            function localizarTodasLinhasDeData(escopo = null) {
+                const area = escopo || document.querySelector('#id_availabilityconditionsheader, .availability-field') || document;
+                const linhasEncontradas = [];
+                const containersVistos = new Set();
+                const selectsMesVistos = new Set();
+
+                area.querySelectorAll('.availability_date').forEach(el => {
+                    if (el.querySelector('.availability_date')) return;
+                    const selMes = el.querySelector('select[data-field="month"]') ||
+                        Array.from(el.querySelectorAll('select')).find(s => Array.from(s.options).some(o => REGEX_MESES.test(o.text)));
+                    if (selMes) {
+                        if (selectsMesVistos.has(selMes)) return;
+                        selectsMesVistos.add(selMes);
+                    }
+                    containersVistos.add(el);
+                    linhasEncontradas.push(el);
+                });
+
+                area.querySelectorAll('select').forEach(sel => {
+                    const ehSelectMes = sel.getAttribute('data-field') === 'month' ||
+                        Array.from(sel.options).some(o => REGEX_MESES.test(o.text));
+                    if (ehSelectMes && !selectsMesVistos.has(sel)) {
+                        selectsMesVistos.add(sel);
+                        let container = sel.closest('.availability_date');
+                        if (!container) {
+                            let p = sel.parentElement;
+                            while (p && p !== area && p.querySelectorAll('select').length < 6) {
+                                p = p.parentElement;
+                            }
+                            container = p || sel.closest('.availability-item') || sel.parentElement;
+                        }
+                        if (container && !containersVistos.has(container)) {
+                            containersVistos.add(container);
+                            linhasEncontradas.push(container);
+                        }
+                    }
+                });
+
+                return linhasEncontradas;
+            }
+
+            function extrairSelectsDaLinhaData(linhaDataEl) {
+                const sels = Array.from(linhaDataEl.querySelectorAll('select'));
+                const selDir = linhaDataEl.querySelector('select[data-field="direction"]') ||
+                               sels.find(s => Array.from(s.options).some(o => o.value === '>=' || o.value === '<' || o.text.trim().toLowerCase() === 'de')) ||
+                               sels[0];
+                const selMes = linhaDataEl.querySelector('select[data-field="month"]') ||
+                               sels.find(s => Array.from(s.options).some(o => REGEX_MESES.test(o.text))) ||
+                               sels[2];
+                const idxMes = sels.indexOf(selMes);
+                const selDia = linhaDataEl.querySelector('select[data-field="day"]') || (idxMes > 0 ? sels[idxMes - 1] : sels[1]);
+                const selAno = linhaDataEl.querySelector('select[data-field="year"]') || (idxMes >= 0 ? sels[idxMes + 1] : sels[3]);
+                const selHora = linhaDataEl.querySelector('select[data-field="hour"]') || (idxMes >= 0 ? sels[idxMes + 2] : sels[4]);
+                const selMin = linhaDataEl.querySelector('select[data-field="minute"]') || (idxMes >= 0 ? sels[idxMes + 3] : sels[5]);
+                return { selDir, selDia, selMes, selAno, selHora, selMin };
+            }
+
+            function forcarDataNoJsonOculto(anoAlvo, mesAlvo, diaAlvo) {
+                if (!validarDataCalendario(anoAlvo, mesAlvo, diaAlvo)) return;
+                const linhas = localizarTodasLinhasDeData();
+                if (window.Y) {
+                    linhas.forEach(bloco => {
+                        const { selHora, selMin } = extrairSelectsDaLinhaData(bloco);
+                        const hBruto = selHora ? parseInt(selHora.value, 10) : 0;
+                        const mBruto = selMin ? parseInt(selMin.value, 10) : 0;
+                        const hora = Number.isNaN(hBruto) ? 0 : hBruto;
+                        const min = Number.isNaN(mBruto) ? 0 : mBruto;
+                        const ts = Math.floor(new Date(anoAlvo, mesAlvo - 1, diaAlvo, hora, min, 0).getTime() / 1000);
+                        if (!Number.isNaN(ts)) {
+                            try {
+                                const alvoYui = bloco.classList.contains('availability_date') ? bloco : (bloco.querySelector('.availability_date') || bloco);
+                                const yNode = window.Y.one(alvoYui);
+                                if (yNode && yNode.setData) yNode.setData('time', ts);
+                            } catch (e) {}
+                        }
+                    });
+                }
+
+                if (window.M && M.core_availability && M.core_availability.form) {
+                    try { M.core_availability.form.update(); } catch (e) {}
+                }
+
+                const inputJson = document.querySelector('[name="availabilityconditionsjson"]');
+                if (!inputJson || !inputJson.value) return;
+                try {
+                    const arvore = JSON.parse(inputJson.value);
+                    const varrerNos = (no, profundidade = 0) => {
+                        if (!no || typeof no !== 'object' || profundidade > 30) return;
+                        if (no.type === 'date' && typeof no.t === 'number' && Number.isFinite(no.t)) {
+                            const dt = new Date(no.t * 1000);
+                            if (!Number.isNaN(dt.getTime())) {
+                                dt.setFullYear(anoAlvo, mesAlvo - 1, diaAlvo);
+                                const novoTs = Math.floor(dt.getTime() / 1000);
+                                if (Number.isFinite(novoTs)) no.t = novoTs;
+                            }
+                        }
+                        if (Array.isArray(no.c)) {
+                            for (let i = 0; i < no.c.length; i++) {
+                                varrerNos(no.c[i], profundidade + 1);
+                            }
+                        }
+                    };
+                    varrerNos(arvore, 0);
+                    inputJson.value = JSON.stringify(arvore);
+                } catch (e) {}
+            }
+
+            const formMoodle = document.querySelector('form.mform, #mform1, form[action*="modedit.php"], form[action*="editsection.php"]');
+            if (formMoodle) {
+                formMoodle.addEventListener('submit', () => {
+                    if (ultimaDataEscolhida) {
+                        forcarDataNoJsonOculto(ultimaDataEscolhida.ano, ultimaDataEscolhida.mes, ultimaDataEscolhida.dia);
+                    }
+                });
+            }
+
+            function obterBotaoAdicionarRestricao(containerLista) {
+                const botoes = Array.from(containerLista.querySelectorAll('.availability-button button'));
+                return botoes.find(b => b.closest('.availability-childlist, .availability-list') === containerLista) || null;
+            }
+
+            async function adicionarItemNoMoodle(containerLista, tipo) {
+                const btnAdd = obterBotaoAdicionarRestricao(containerLista);
+                if (!btnAdd) return false;
+                btnAdd.click();
+
+                let btnModal = null;
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(r => setTimeout(r, 60));
+                    const botoesVisiveis = Array.from(document.querySelectorAll('.moodle-dialogue-base button, .modal button'))
+                        .filter(b => !b.disabled && !b.closest('[aria-hidden="true"], .d-none, .hidden, .moodle-dialogue-hidden') && b.getClientRects().length > 0);
+
+                    if (tipo === 'group') {
+                        btnModal = botoesVisiveis.find(x => x.id === 'availability_addrestriction_group' || (x.textContent || '').trim().toLowerCase() === 'grupo');
+                    } else if (tipo === 'date') {
+                        btnModal = botoesVisiveis.find(x => x.id === 'availability_addrestriction_date' || (x.textContent || '').trim().toLowerCase() === 'data');
+                    } else if (tipo === 'list') {
+                        btnModal = botoesVisiveis.find(x => x.id.startsWith('availability_addrestriction_list') || (x.textContent || '').trim().toLowerCase().includes('conjunto'));
+                    }
+                    if (btnModal) break;
+                }
+
+                if (!btnModal) return false;
+                btnModal.click();
+                await new Promise(r => setTimeout(r, 140));
+                return true;
+            }
+
+            function configurarConectorDaLista(containerLista, modo) {
+                const header = Array.from(containerLista.querySelectorAll('.availability-header'))
+                    .find(h => h.closest('.availability-childlist, .availability-list') === containerLista);
+                if (!header) return;
+
+                const selects = header.querySelectorAll('select');
+                if (selects[0]) {
+                    const opDeve = Array.from(selects[0].options).find(o => o.value === '1' || o.text.trim().toLowerCase() === 'deve');
+                    if (opDeve && selects[0].value !== opDeve.value) {
+                        selects[0].value = opDeve.value;
+                        selects[0].dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                }
+                const selComb = selects[1] || selects[0];
+                if (selComb) {
+                    const opAlvo = Array.from(selComb.options).find(o =>
+                        modo === 'qualquer'
+                            ? (o.value === '|' || o.text.toLowerCase().includes('qualquer'))
+                            : (o.value === '&' || o.text.toLowerCase().includes('tudo') || o.text.toLowerCase().includes('todos'))
+                    );
+                    if (opAlvo && selComb.value !== opAlvo.value) {
+                        selComb.value = opAlvo.value;
+                        selComb.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                }
+            }
+
+            async function configurarLinhaDeDataSemHora(linhaDataEl, direcaoTexto, dia, mes, ano) {
+                if (!linhaDataEl) return;
+                const { selDir, selDia, selMes, selAno, selHora, selMin } = extrairSelectsDaLinhaData(linhaDataEl);
+
+                definirSelectPorNumero(selAno, ano);
+                definirSelectPorNumero(selMes, mes);
+                definirSelectPorNumero(selDia, dia);
+
+                if (selDir && direcaoTexto) {
+                    const opDir = Array.from(selDir.options).find(o =>
+                        direcaoTexto === 'de'
+                            ? (o.value === '>=' || o.text.trim().toLowerCase() === 'de')
+                            : (o.value === '<' || o.text.trim().toLowerCase().startsWith('at'))
+                    );
+                    if (opDir) {
+                        selDir.value = opDir.value;
+                        opDir.selected = true;
+                        selDir.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                }
+
+                if (selAno) selAno.dispatchEvent(new Event('change', { bubbles: true }));
+                if (selMes) selMes.dispatchEvent(new Event('change', { bubbles: true }));
+                if (selDia) selDia.dispatchEvent(new Event('change', { bubbles: true }));
+
+                await new Promise(r => setTimeout(r, 150));
+
+                if (window.Y) {
+                    const hBruto = selHora ? parseInt(selHora.value, 10) : 0;
+                    const mBruto = selMin ? parseInt(selMin.value, 10) : 0;
+                    const hAtual = Number.isNaN(hBruto) ? 0 : hBruto;
+                    const mAtual = Number.isNaN(mBruto) ? 0 : mBruto;
+                    const ts = Math.floor(new Date(ano, mes - 1, dia, hAtual, mAtual, 0).getTime() / 1000);
+                    if (!Number.isNaN(ts)) {
+                        try {
+                            const alvoYui = linhaDataEl.classList.contains('availability_date') ? linhaDataEl : (linhaDataEl.querySelector('.availability_date') || linhaDataEl);
+                            const yNode = window.Y.one(alvoYui);
+                            if (yNode && yNode.setData) yNode.setData('time', ts);
+                        } catch (e) {}
+                    }
+                }
+                if (window.M && M.core_availability && M.core_availability.form) {
+                    try { M.core_availability.form.update(); } catch (e) {}
+                }
+            }
+
+            async function garantirLinhasDeDataNosBlocos(dt) {
+                const rootList = await aguardarListaDisponibilidade();
+                if (!rootList) return;
+
+                const blocosNivel1 = Array.from(rootList.querySelectorAll('.availability-childlist'))
+                    .filter(el => el.parentElement && el.parentElement.closest('.availability-childlist, .availability-list') === rootList);
+
+                for (let i = 0; i < blocosNivel1.length; i++) {
+                    const bloco = blocosNivel1[i];
+                    // Não injeta datas dentro de blocos folha exclusivos de grupos
+                    const ehSubconjuntoPuroDeGrupos = !bloco.querySelector('.availability-childlist')
+                        && Boolean(bloco.querySelector('.availability_group'))
+                        && !bloco.querySelector('.availability_date');
+                    if (ehSubconjuntoPuroDeGrupos) continue;
+
+                    let datas = localizarTodasLinhasDeData(bloco);
+
+                    if (datas.length < 2) {
+                        while (datas.length < 2) {
+                            const ok = await adicionarItemNoMoodle(bloco, 'date');
+                            if (!ok) break;
+                            datas = localizarTodasLinhasDeData(bloco);
+                        }
+                        configurarConectorDaLista(bloco, 'tudo');
+                        if (datas[0]) await configurarLinhaDeDataSemHora(datas[0], 'de', dt.dia, dt.mes, dt.ano);
+                        if (datas[1]) await configurarLinhaDeDataSemHora(datas[1], 'ate', dt.dia, dt.mes, dt.ano);
+                    } else {
+                        const d1 = extrairSelectsDaLinhaData(datas[0]);
+                        const d2 = extrairSelectsDaLinhaData(datas[1]);
+                        const temAte = (d1.selDir && d1.selDir.value === '<') || (d2.selDir && d2.selDir.value === '<');
+                        if (!temAte && d2.selDir) {
+                            await configurarLinhaDeDataSemHora(datas[1], 'ate', dt.dia, dt.mes, dt.ano);
+                        }
+                    }
+                }
+            }
+
+            async function criarEstruturaInicialSeNecessario() {
+                await expandirSecaoRestricoesSeFechada();
+
+                const rootList = await aguardarListaDisponibilidade();
+                if (!rootList) return false;
+
+                const dt = obterDataDoPainel();
+                ultimaDataEscolhida = { ano: dt.ano, mes: dt.mes, dia: dt.dia };
+
+                async function construirBlocoDeTurno(nomeTurno, progressoBase) {
+                    atualizarStatus('executando', `⏳ Criando Estrutura (${nomeTurno})...`, `Criando datas (de/até) e subconjunto de grupos...`, progressoBase);
+
+                    const okConjunto = await adicionarItemNoMoodle(rootList, 'list');
+                    if (!okConjunto) return false;
+
+                    const conjuntosNivel1 = Array.from(rootList.querySelectorAll('.availability-childlist'))
+                        .filter(el => el.parentElement && el.parentElement.closest('.availability-childlist, .availability-list') === rootList);
+                    const blocoTurno = conjuntosNivel1[conjuntosNivel1.length - 1];
+                    if (!blocoTurno) return false;
+
+                    await adicionarItemNoMoodle(blocoTurno, 'date');
+                    await adicionarItemNoMoodle(blocoTurno, 'date');
+                    configurarConectorDaLista(blocoTurno, 'tudo');
+
+                    const datasBloco = localizarTodasLinhasDeData(blocoTurno);
+                    if (datasBloco[0]) {
+                        await configurarLinhaDeDataSemHora(datasBloco[0], 'de', dt.dia, dt.mes, dt.ano);
+                    }
+                    if (datasBloco[1]) {
+                        await configurarLinhaDeDataSemHora(datasBloco[1], 'ate', dt.dia, dt.mes, dt.ano);
+                    }
+
+                    const okSubLista = await adicionarItemNoMoodle(blocoTurno, 'list');
+                    configurarConectorDaLista(blocoTurno, 'tudo');
+
+                    if (okSubLista) {
+                        const subGrupos = Array.from(blocoTurno.querySelectorAll('.availability-childlist'));
+                        const subBlocoGrupo = subGrupos[subGrupos.length - 1];
+                        if (subBlocoGrupo) {
+                            await adicionarItemNoMoodle(subBlocoGrupo, 'group');
+                            configurarConectorDaLista(subBlocoGrupo, 'qualquer');
+                        }
+                    }
+                    return true;
+                }
+
+                const okManha = await construirBlocoDeTurno('1º Bloco — Manhã', 10);
+                const okTarde = await construirBlocoDeTurno('2º Bloco — Tarde', 25);
+
+                configurarConectorDaLista(rootList, 'qualquer');
+                if (window.M && M.core_availability && M.core_availability.form) {
+                    try { M.core_availability.form.update(); } catch (e) {}
+                }
+                return okManha || okTarde;
+            }
+
+            async function criarCaixaGrupo(bloco) {
+                const ok = await adicionarItemNoMoodle(bloco, 'group');
+                if (!ok) return null;
+                const s = bloco.querySelectorAll('.availability_group select');
+                return s[s.length - 1];
+            }
+
+            function detectarTurnoDoBloco(bloco, indice) {
+                const selects = Array.from(bloco.querySelectorAll('.availability_group select'));
+                let contM = 0, contV = 0;
+                selects.forEach(s => {
+                    const op = s.options[s.selectedIndex];
+                    if (op && op.text) {
+                        if (REGEX_MANHA.test(op.text)) contM++;
+                        if (REGEX_TARDE.test(op.text)) contV++;
+                    }
+                });
+                if (contM > contV) return REGEX_MANHA;
+                if (contV > contM) return REGEX_TARDE;
+
+                const blocoPai = bloco.parentElement ? bloco.parentElement.closest('.availability-childlist, .availability-item') : null;
+                if (blocoPai) {
+                    const datasPai = localizarTodasLinhasDeData(blocoPai);
+                    if (datasPai.length > 0) {
+                        const linhaDe = datasPai.find(d => {
+                            const { selDir } = extrairSelectsDaLinhaData(d);
+                            const textoSelDir = (selDir && selDir.options && selDir.selectedIndex >= 0 && selDir.options[selDir.selectedIndex])
+                                ? selDir.options[selDir.selectedIndex].text.toLowerCase()
+                                : '';
+                            return selDir && (selDir.value === '>=' || textoSelDir.includes('de'));
+                        }) || datasPai[0];
+                        const { selHora } = extrairSelectsDaLinhaData(linhaDe);
+                        const hBruto = selHora ? parseInt(selHora.value, 10) : 0;
+                        const h = Number.isNaN(hBruto) ? 0 : hBruto;
+                        if (h >= 6) {
+                            return h < 12 ? REGEX_MANHA : REGEX_TARDE;
+                        }
+                    }
+                }
+                return indice % 2 === 0 ? REGEX_MANHA : REGEX_TARDE;
+            }
+
+            async function popularSubconjunto(bloco, regexTurno, codigoDiaAlvo, idxBloco, totalBlocos) {
+                let s0 = bloco.querySelector('.availability_group select');
+                if (!s0) s0 = await criarCaixaGrupo(bloco);
+                if (!s0) return { adicionadas: 0, substitutoDe: null };
+
+                const opcoesValidas = Array.from(s0.options).filter(o => o.value && o.value !== 'choose');
+                const contextoSala = resolverContextoInstrutorNaSala(opcoesValidas.map(o => o.text));
+
+                let idsAlvo = opcoesValidas
+                    .filter(o => correspondeAoFiltro(o.text, regexTurno, codigoDiaAlvo, true, contextoSala.setAtivo))
+                    .map(o => o.value);
+
+                if (idsAlvo.length === 0) {
+                    idsAlvo = opcoesValidas
+                        .filter(o => correspondeAoFiltro(o.text, regexTurno, codigoDiaAlvo, false, contextoSala.setAtivo))
+                        .map(o => o.value);
+                }
+
+                const setIdsAlvo = new Set(idsAlvo);
+                const selectsExistentes = Array.from(bloco.querySelectorAll('.availability_group select'));
+                const idsJaPreenchidos = new Set();
+                const selectsReaproveitaveis = [];
+
+                selectsExistentes.forEach(sel => {
+                    if (setIdsAlvo.has(sel.value) && !idsJaPreenchidos.has(sel.value)) {
+                        idsJaPreenchidos.add(sel.value);
+                    } else {
+                        selectsReaproveitaveis.push(sel);
+                    }
+                });
+
+                const idsFaltantes = idsAlvo.filter(id => !idsJaPreenchidos.has(id));
+                let adicionadas = 0;
+
+                for (let j = 0; j < idsFaltantes.length; j++) {
+                    const id = idsFaltantes[j];
+                    let alvo = selectsReaproveitaveis.shift();
+                    if (!alvo) alvo = await criarCaixaGrupo(bloco);
+                    if (alvo) {
+                        alvo.value = id;
+                        alvo.dispatchEvent(new Event('change', { bubbles: true }));
+                        configurarConectorDaLista(bloco, 'qualquer');
+                        if (window.M && M.core_availability && M.core_availability.form) {
+                            try { M.core_availability.form.update(); } catch (e) {}
+                        }
+                        adicionadas++;
+                        const perc = Math.round(((idxBloco + (j + 1) / idsFaltantes.length) / totalBlocos) * 100);
+                        const nomeDiaTxt = NOMES_DIAS[codigoDiaAlvo] || 'Dia selecionado';
+                        atualizarStatus('executando', `⏳ Bloco ${idxBloco + 1}/${totalBlocos} • ${nomeDiaTxt}`, `Configurando turmas (${perc}% concluído)...`, perc);
+                        await new Promise(r => setTimeout(r, 40));
+                    }
+                }
+
+                if (idsAlvo.length > 0 && selectsReaproveitaveis.length > 0) {
+                    for (const selExtra of selectsReaproveitaveis) {
+                        const itemContainer = selExtra.closest('.availability-item, li') || selExtra.parentElement;
+                        const btnDel = itemContainer ? (
+                            itemContainer.querySelector('.availability-delete a, .availability-delete button, a[title*="Excluir"], a[title*="Delete"], a[aria-label*="Excluir"], a[aria-label*="Delete"]') ||
+                            itemContainer.querySelector('.availability-delete img, .availability-delete')
+                        ) : null;
+                        if (btnDel) {
+                            btnDel.click();
+                            await new Promise(r => setTimeout(r, 40));
+                        }
+                    }
+                }
+
+                configurarConectorDaLista(bloco, 'qualquer');
+                if (window.M && M.core_availability && M.core_availability.form) {
+                    try { M.core_availability.form.update(); } catch (e) {}
+                }
+                return { adicionadas, substitutoDe: contextoSala.substitutoDe };
+            }
+
+            const btnRestr = criarBotao('⚡ Preencher Turmas M e V (Todos Blocos)', '#001ae6');
+            btnRestr.addEventListener('click', () => executarComTrava(async () => {
+                fecharBarraLateralEsquerdaMoodle(true);
+                await expandirSecaoRestricoesSeFechada();
+                if (verificarSeEhPeNaEstrada()) {
+                    const confirmar = confirm('⚠️ ATENÇÃO: Esta atividade parece estar no bloco "PÉ NA ESTRADA", que normalmente NÃO leva restrição!\n\nDeseja preencher as restrições mesmo assim?');
+                    if (!confirmar) {
+                        atualizarStatus('erro', '⛔ Bloco "Pé na Estrada"', 'Operação cancelada (este bloco não leva restrição).');
+                        return;
+                    }
+                }
+
+                const t0 = performance.now();
+                const dtPainel = obterDataDoPainel();
+                const codigoDiaPainel = obterCodigoDiaDeData(dtPainel.obj);
+
+                await aguardarListaDisponibilidade();
+                let subs = Array.from(document.querySelectorAll('.availability-childlist'))
+                    .filter(e => !e.querySelector('.availability-childlist'));
+
+                let criouEstrutura = false;
+                if (subs.length === 0) {
+                    const ok = await criarEstruturaInicialSeNecessario();
+                    if (!ok) {
+                        atualizarStatus('erro', '❌ Deu Errado!', 'Não foi possível localizar a seção "Restringir acesso" nesta página.', 100);
+                        return;
+                    }
+                    criouEstrutura = true;
+                    subs = Array.from(document.querySelectorAll('.availability-childlist'))
+                        .filter(e => !e.querySelector('.availability-childlist'));
+                } else {
+                    await garantirLinhasDeDataNosBlocos(dtPainel);
+                }
+
+                if (subs.length === 0) {
+                    atualizarStatus('erro', '❌ Deu Errado!', 'Nenhum bloco de grupo pôde ser criado. Verifique a seção "Restringir acesso".', 100);
+                    return;
+                }
+
+                atualizarStatus('executando', '⏳ Preenchendo Turmas...', `Analisando ${subs.length} blocos de grupos...`, 30);
+                let totalM = 0, totalV = 0;
+                let titularSubstituido = null;
+                const resumoDia = NOMES_DIAS[codigoDiaPainel] || 'Dia da data';
+
+                for (let i = 0; i < subs.length; i++) {
+                    const regexTurno = detectarTurnoDoBloco(subs[i], i);
+                    const res = await popularSubconjunto(subs[i], regexTurno, codigoDiaPainel, i, subs.length);
+                    if (res.substitutoDe) titularSubstituido = res.substitutoDe;
+                    if (regexTurno === REGEX_MANHA) totalM += res.adicionadas;
+                    else totalV += res.adicionadas;
+                }
+
+                if (boxGraficoAnalise.style.display !== 'none') {
+                    renderizarGraficoAnalise();
+                }
+
+                const duracao = ((performance.now() - t0) / 1000).toFixed(1);
+                const infoSubst = titularSubstituido ? ` (Subst. ${titularSubstituido})` : '';
+                if (totalM === 0 && totalV === 0) {
+                    atualizarStatus('sucesso', `✅ Tudo Pronto! (${duracao}s)`, `Filtro [${resumoDia}${infoSubst}]: todas as turmas já estavam corretas.`, 100);
+                } else {
+                    const prefixo = criouEstrutura ? 'Estrutura criada + ' : '';
+                    atualizarStatus('sucesso', `✅ Deu Certo! (${duracao}s)`, `${prefixo}+${totalM} M e +${totalV} V [${resumoDia}${infoSubst}] em ${subs.length} blocos!`, 100);
+                }
+            }));
+            corpo.appendChild(btnRestr);
+
+            const btnData = criarBotao('📅 Aplicar Data (5+ Blocos)', '#1565c0');
+            btnData.style.flex = '1';
+
+            btnData.addEventListener('click', () => executarComTrava(async () => {
+                fecharBarraLateralEsquerdaMoodle(true);
+                await expandirSecaoRestricoesSeFechada();
+                const t0 = performance.now();
+                const partes = (inputDateRestr.value || '').split('-');
+                const anoNum = parseInt(partes[0], 10);
+                const mesNum = parseInt(partes[1], 10);
+                const diaNum = parseInt(partes[2], 10);
+                const dtValidada = (partes.length === 3 && /^\d{4}$/.test(partes[0]))
+                    ? validarDataCalendario(anoNum, mesNum, diaNum)
+                    : null;
+
+                if (!dtValidada) {
+                    atualizarStatus('erro', '❌ Data Inválida', 'Selecione uma data válida no calendário ao lado.', 100);
+                    return;
+                }
+
+                const a = String(anoNum), m = String(mesNum), d = String(diaNum);
+
+                ultimaDataEscolhida = { ano: anoNum, mes: mesNum, dia: diaNum };
+
+                await aguardarListaDisponibilidade();
+                let listaLinhasData = localizarTodasLinhasDeData();
+                if (listaLinhasData.length === 0) {
+                    await garantirLinhasDeDataNosBlocos({ ano: anoNum, mes: mesNum, dia: diaNum });
+                    listaLinhasData = localizarTodasLinhasDeData();
+                    if (listaLinhasData.length === 0) {
+                        const criou = await criarEstruturaInicialSeNecessario();
+                        if (criou) listaLinhasData = localizarTodasLinhasDeData();
+                    }
+                }
+
+                if (listaLinhasData.length === 0) {
+                    atualizarStatus('erro', '❌ Deu Errado!', 'Nenhuma linha de data encontrada na seção "Restringir acesso".', 100);
+                    return;
+                }
+
+                let atualizados = 0;
+                for (let i = 0; i < listaLinhasData.length; i++) {
+                    const b = listaLinhasData[i];
+                    const perc = Math.round(((i + 1) / listaLinhasData.length) * 100);
+                    atualizarStatus('executando', `⏳ Atualizando Data ${i + 1} de ${listaLinhasData.length}...`, `Aplicando ${d}/${m}/${a} (${perc}%)...`, perc);
+
+                    const { selDia, selMes, selAno } = extrairSelectsDaLinhaData(b);
+
+                    if (selDia && selMes && selAno) {
+                        const okAno = definirSelectPorNumero(selAno, anoNum) || ((selAno.value = a) === a && selAno.value === a);
+                        selAno.dispatchEvent(new Event('change', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 80));
+
+                        const okMes = definirSelectPorNumero(selMes, mesNum) || ((selMes.value = m) === m && selMes.value === m);
+                        selMes.dispatchEvent(new Event('change', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 80));
+
+                        const okDia = definirSelectPorNumero(selDia, diaNum) || ((selDia.value = d) === d && selDia.value === d);
+                        selDia.dispatchEvent(new Event('change', { bubbles: true }));
+                        if (okAno && okMes && okDia) atualizados++;
+                        await new Promise(r => setTimeout(r, 180));
+                    }
+                }
+
+                await garantirLinhasDeDataNosBlocos({ ano: anoNum, mes: mesNum, dia: diaNum });
+                forcarDataNoJsonOculto(anoNum, mesNum, diaNum);
+                await new Promise(r => setTimeout(r, 450));
+                forcarDataNoJsonOculto(anoNum, mesNum, diaNum);
+
+                const codDia = obterCodigoDiaDeData(dtValidada.obj);
+                const duracao = ((performance.now() - t0) / 1000).toFixed(1);
+                if (atualizados > 0) {
+                    atualizarStatus('sucesso', `✅ Deu Certo! (${duracao}s)`, `Todas as ${atualizados} datas alteradas para ${d}/${m}/${a} (${NOMES_DIAS[codDia] || 'Fim de semana'})!`, 100);
+                } else {
+                    atualizarStatus('erro', '❌ Falha ao Alterar', 'Não foi possível modificar os seletores de data desta página.', 100);
+                }
+            }));
+
+            linhaData.appendChild(inputDateRestr);
+            linhaData.appendChild(btnData);
+            corpo.appendChild(linhaData);
+        }
+
+        // =====================================================================
+        // MÓDULO 3: AUDITOR AUTOMÁTICO DE VÍDEOS PANDA (BLOCO "PÉ NA ESTRADA")
+        // =====================================================================
+        const btnAbrirAuditorPanda = document.createElement('button');
+        btnAbrirAuditorPanda.type = 'button';
+        btnAbrirAuditorPanda.textContent = '🐼 Auditar Vídeos Panda (Pé na Estrada)';
+        btnAbrirAuditorPanda.title = 'Varre Módulos / Arcos / Olimpismo ➔ Encontros ➔ Bloco Pé na Estrada e anota quais não possuem versão Panda';
+        btnAbrirAuditorPanda.style.cssText = `
+            background: #0f172a; color: #ffffff; border: 1px solid #334155;
+            padding: 8px 10px; border-radius: 6px; cursor: pointer;
+            font-weight: bold; font-size: 11.5px; text-align: center; width: 100%;
+            transition: opacity 0.2s ease;
+        `;
+        btnAbrirAuditorPanda.addEventListener('click', () => {
+            abrirModalAuditorPanda();
+            atualizarStatus('pronto', '🐼 Auditor Panda Aberto', 'Selecione os Módulos/Encontros no painel central para iniciar a varredura.');
+        });
+        corpo.appendChild(btnAbrirAuditorPanda);
+
+        corpo.appendChild(visorContainer);
+        corpo.appendChild(rodapeBaseInfo);
+
+        const diaHojeCodigo = obterCodigoDiaDeData(new Date());
+        if (secaoRestricoes && verificarSeEhPeNaEstrada()) {
+            atualizarStatus('erro', '⛔ Bloco "Pé na Estrada" Detectado!', 'Atenção: Este bloco normalmente NÃO leva restrição de acesso.');
+        } else if (!tabelaParticipantes && !secaoRestricoes) {
+            atualizarStatus(
+                'pronto',
+                '🐼 Pronto para Auditar Vídeos',
+                'Clique em "Auditar Vídeos Panda" acima para varrer Módulos e Encontros.'
+            );
+        } else {
+            atualizarStatus(
+                'pronto',
+                '🟢 Status: Pronto para Uso',
+                `Dia de referência: ${NOMES_DIAS[diaHojeCodigo] || '2ª Feira'} (+ .0M/.0V).`
+            );
+        }
+
+        document.body.appendChild(painel);
+        injetarBotoesAuditoriaNosEncontrosDaPagina();
+        return true;
+    }
+
+    if (!iniciarPainel()) {
+        const obs = new MutationObserver(() => {
+            if (iniciarPainel()) obs.disconnect();
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+        setTimeout(() => obs.disconnect(), 15000);
+    }
+})();

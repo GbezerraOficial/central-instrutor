@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Assistente Moodle Demà - Equipe Bojador",
+  "version": "5.1",
+  "description": "Seleção precisa de participantes (M/V), abertura de mensagem, restrições de acesso (5+ blocos), auditoria de vídeos Panda (todos os blocos), memória do painel minimizado e sincronização em nuvem.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://raw.githubusercontent.com/*",
+    "https://api.github.com/*"
+  ],
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    },
+    "default_title": "Assistente Moodle Demà - Equipe Bojador v5.1",
+    "default_popup": "popup.html"
+  },
+  "options_page": "admin.html",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://demadigital.renapsi.org.br/*"],
+      "js": ["shared-config.js", "bridge.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://demadigital.renapsi.org.br/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}
