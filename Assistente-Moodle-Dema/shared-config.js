@@ -1,7 +1,7 @@
 (function (root) {
     'use strict';
 
-    const VERSAO_EXTENSAO = '5.2';
+    const VERSAO_EXTENSAO = '5.3';
     const VERSAO_BANCO_BASE = '4.6.2';
     const REPO_OWNER = 'GbezerraOficial';
     const REPO_NAME = 'central-instrutor';

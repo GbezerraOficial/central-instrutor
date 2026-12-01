@@ -1,7 +1,7 @@
 (async function() {
     'use strict';
 
-    const VERSAO_EXTENSAO = '5.2';
+    const VERSAO_EXTENSAO = '5.3';
     const VERSAO_BANCO_TURMAS = '4.6.2';
     const LIMITE_TUTORES_PERS = 80;
     const LIMITE_TURMAS_LISTA = 2000;
@@ -3147,6 +3147,84 @@
         return '';
     }
 
+    function extrairJsonDeVariavelJs(htmlTexto, nomeVar) {
+        if (!htmlTexto || typeof htmlTexto !== 'string' || !nomeVar) return null;
+        const rx = new RegExp(`(?:^|[;\\r\\n\\s>])(?:var|let|const)\\s+${nomeVar}\\s*=\\s*`, 'g');
+        let match;
+        while ((match = rx.exec(htmlTexto)) !== null) {
+            let i = match.index + match[0].length;
+            while (i < htmlTexto.length && /\s/.test(htmlTexto[i])) i++;
+            if (i >= htmlTexto.length) continue;
+
+            const chInit = htmlTexto[i];
+            if (chInit === '{' || chInit === '[') {
+                let depth = 0;
+                let emString = false;
+                let escapado = false;
+                for (let j = i; j < htmlTexto.length; j++) {
+                    const ch = htmlTexto[j];
+                    if (emString) {
+                        if (escapado) {
+                            escapado = false;
+                        } else if (ch === '\\') {
+                            escapado = true;
+                        } else if (ch === '"') {
+                            emString = false;
+                        }
+                    } else {
+                        if (ch === '"') {
+                            emString = true;
+                        } else if (ch === '{' || ch === '[') {
+                            depth++;
+                        } else if (ch === '}' || ch === ']') {
+                            depth--;
+                            if (depth === 0) {
+                                const jsonBruto = htmlTexto.slice(i, j + 1);
+                                try {
+                                    return JSON.parse(jsonBruto);
+                                } catch (e) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (chInit === '"') {
+                let escapado = false;
+                for (let j = i + 1; j < htmlTexto.length; j++) {
+                    const ch = htmlTexto[j];
+                    if (escapado) {
+                        escapado = false;
+                    } else if (ch === '\\') {
+                        escapado = true;
+                    } else if (ch === '"') {
+                        try {
+                            return JSON.parse(htmlTexto.slice(i, j + 1));
+                        } catch (e) {
+                            return htmlTexto.slice(i + 1, j);
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function normalizarListaAlunosGeral(rawLista) {
+        if (!rawLista) return [];
+        const arr = Array.isArray(rawLista)
+            ? rawLista
+            : (typeof rawLista === 'object' ? Object.values(rawLista) : []);
+        return arr
+            .filter(item => item && typeof item === 'object' && (item.nome || item.fullname || item.userid != null || item.id != null))
+            .map(item => ({
+                nome: String(item.nome || item.fullname || '').replace(/\s+/g, ' ').trim(),
+                userId: item.userid != null ? String(item.userid).trim() : (item.id != null ? String(item.id).trim() : ''),
+                email: item.email ? String(item.email).trim() : ''
+            }))
+            .filter(al => al.nome || al.userId);
+    }
+
     function extrairCategoriasHighchartsDoHtml(htmlTexto) {
         if (!htmlTexto || typeof htmlTexto !== 'string') return [];
         const regexes = [
@@ -3157,13 +3235,13 @@
             const m = htmlTexto.match(rx);
             if (!m || !m[1]) continue;
             const bruto = m[1].trim();
+            if (bruto === 'arrayofcontents' || !bruto.startsWith('[')) continue;
             try {
                 const parsed = JSON.parse(bruto);
                 if (Array.isArray(parsed) && parsed.length > 0) {
                     return parsed.map(x => String(x == null ? '' : x).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
                 }
             } catch (e) {
-                // Fallback para strings com aspas simples no JS gerado pelo Highcharts
                 const itens = [];
                 const rxItem = /(['"])((?:\\.|(?!\1).)*)\1/g;
                 let mi;
@@ -3262,33 +3340,65 @@
             throw new Error('LOGIN_REQUIRED');
         }
 
-        // 1. Extrai todos os grupos / turmas disponíveis no seletor #group_select
+        // 1. Extrai todos os grupos / turmas + membros a partir do JSON embutido (`var groups = ...`) e/ou seletor `#group_select`
+        const gruposJson = extrairJsonDeVariavelJs(htmlTexto, 'groups');
+        const geralJson = extrairJsonDeVariavelJs(htmlTexto, 'geral');
+        const coursenameJson = extrairJsonDeVariavelJs(htmlTexto, 'coursename');
+
         const grupos = [];
         const mapaGrupos = new Map();
-        const selGrupo = doc.getElementById('group_select');
-        if (selGrupo && selGrupo.options) {
-            Array.from(selGrupo.options).forEach(opt => {
-                const val = String(opt.value || '').trim();
-                const nome = (opt.textContent || '').replace(/\s+/g, ' ').trim();
-                if (!val || val === '-' || !nome) return;
-                const cods = extrairCodigosDeTexto(nome);
-                const codBase = cods.length > 0 ? cods[0] : nome;
-                const codigoNorm = normalizarCodigoTurma(codBase);
-                const turno = REGEX_MANHA.test(nome) ? 'M' : (REGEX_TARDE.test(nome) ? 'V' : 'OUTRO');
-                const diaEfetivo = obterDiaEfetivoDaTurma(codigoNorm);
-                const objGrupo = {
-                    groupValue: val,
-                    nomeTurma: nome,
-                    codigoNorm,
-                    turno,
-                    diaEfetivo
-                };
-                grupos.push(objGrupo);
-                mapaGrupos.set(val, objGrupo);
+
+        function registrarGrupoDashboard(val, nomeBruto, membersRaw = null) {
+            const groupValue = String(val || '').trim();
+            const nome = String(nomeBruto || '').replace(/\s+/g, ' ').trim();
+            if (!groupValue || groupValue === '-' || !nome) return;
+            const cods = extrairCodigosDeTexto(nome);
+            const codBase = cods.length > 0 ? cods[0] : nome;
+            const codigoNorm = normalizarCodigoTurma(codBase);
+            const turno = REGEX_MANHA.test(nome) ? 'M' : (REGEX_TARDE.test(nome) ? 'V' : 'OUTRO');
+            const diaEfetivo = obterDiaEfetivoDaTurma(codigoNorm);
+            const listaMembers = Array.isArray(membersRaw)
+                ? membersRaw
+                : (membersRaw && typeof membersRaw === 'object' ? Object.values(membersRaw) : []);
+            const membersSet = new Set(listaMembers.map(id => String(id).trim()).filter(Boolean));
+
+            const existente = mapaGrupos.get(groupValue);
+            if (existente) {
+                if (membersSet.size > 0 && existente.membersSet.size === 0) {
+                    existente.membersSet = membersSet;
+                }
+                return;
+            }
+            const objGrupo = {
+                groupValue,
+                nomeTurma: nome,
+                codigoNorm,
+                turno,
+                diaEfetivo,
+                membersSet
+            };
+            grupos.push(objGrupo);
+            mapaGrupos.set(groupValue, objGrupo);
+        }
+
+        if (groupsJson && typeof groupsJson === 'object') {
+            const entriesGrupos = Array.isArray(groupsJson)
+                ? groupsJson.map((g, idx) => [String(idx), g])
+                : Object.entries(groupsJson).sort((a, b) => Number(a[0]) - Number(b[0]));
+            entriesGrupos.forEach(([key, gObj]) => {
+                if (!gObj || typeof gObj !== 'object') return;
+                registrarGrupoDashboard(key, gObj.name || '', gObj.members || []);
             });
         }
 
-        // 2. Extrai nomes ordenados das atividades (Highcharts categories + fallback nos diálogos .div_nomes)
+        const selGrupo = doc.getElementById('group_select');
+        if (selGrupo && selGrupo.options) {
+            Array.from(selGrupo.options).forEach(opt => {
+                registrarGrupoDashboard(opt.value, opt.textContent, null);
+            });
+        }
+
+        // 2. Extrai atividades e listas reais de alunos (Com Acesso vs. Sem Acesso)
         const categoriasJs = extrairCategoriasHighchartsDoHtml(htmlTexto);
         const mapaAtividades = new Map();
 
@@ -3300,8 +3410,8 @@
                     nome: nomeInit,
                     porGrupo: new Map(),
                     global: { acessaram: [], naoAcessaram: [], idsAcesso: [], idsSemAcesso: [] },
-                    emailOtherS: '',
-                    emailOtherA: '',
+                    emailOtherS: '0',
+                    emailOtherA: '0',
                     emailAction: ''
                 });
             } else if (nomeFallback) {
@@ -3313,104 +3423,150 @@
             return mapaAtividades.get(idx);
         }
 
-        categoriasJs.forEach((catNome, idx) => {
-            if (catNome) garantirAtividade(idx, catNome);
-        });
+        let tituloCurso = typeof coursenameJson === 'string'
+            ? coursenameJson.replace(/<[^>]+>/g, '').replace(/^Curso:\s*/i, '').replace(/\s+/g, ' ').trim()
+            : '';
+        const emailActionPadrao = `${window.location.origin}/blocks/analytics_graphs/email.php?id=${encodeURIComponent(courseId)}`;
 
-        let tituloCurso = '';
-        let emailActionPadrao = `${window.location.origin}/blocks/analytics_graphs/email.php?id=${encodeURIComponent(courseId)}`;
-        const divNomesEls = Array.from(doc.querySelectorAll('div.div_nomes[id]'));
-        divNomesEls.forEach(divEl => {
-            const idAttr = (divEl.getAttribute('id') || '').trim();
-            const mGrupo = idAttr.match(/^(\d+)-(A|S)-group-(.+)$/i);
-            const mGlobal = !mGrupo ? idAttr.match(/^(\d+)-(A|S)$/i) : null;
-            if (!mGrupo && !mGlobal) return;
+        // Fonte primária: JSON `var geral` + `var groups` embutido pelo Moodle no HTML de graphresourceurl.php
+        if (geralJson && typeof geralJson === 'object') {
+            const listaGeral = Array.isArray(geralJson)
+                ? geralJson
+                : Object.entries(geralJson).sort((a, b) => Number(a[0]) - Number(b[0])).map(([, v]) => v);
 
-            const idx = parseInt((mGrupo || mGlobal)[1], 10);
-            const tipoAS = (mGrupo || mGlobal)[2].toUpperCase();
-            const groupVal = mGrupo ? mGrupo[3] : null;
-
-            // Título do curso (<h3>Curso: ...</h3>)
-            if (!tituloCurso) {
-                const h3 = divEl.querySelector('h3');
-                if (h3 && h3.textContent) {
-                    tituloCurso = h3.textContent.replace(/^Curso:\s*/i, '').replace(/\s+/g, ' ').trim();
-                }
-            }
-
-            // Nome da atividade extraído do texto próprio do diálogo ("Acesso - Fórum de Abertura")
-            let nomeAtivDialog = '';
-            const cloneCab = divEl.cloneNode(true);
-            cloneCab.querySelectorAll('h3, p, form, script, style').forEach(n => n.remove());
-            const txtCab = (cloneCab.textContent || '').replace(/\s+/g, ' ').trim();
-            if (txtCab) {
-                nomeAtivDialog = txtCab
-                    .replace(/^(?:sem\s+acesso|acesso|no\s+access|access)\s*[-–—:]\s*/i, '')
+            listaGeral.forEach((itemAtiv, idx) => {
+                if (!itemAtiv || typeof itemAtiv !== 'object') return;
+                const nomeAtiv = String(itemAtiv.material || itemAtiv.name || categoriasJs[idx] || `Atividade ${idx + 1}`)
+                    .replace(/<[^>]+>/g, '')
+                    .replace(/\s+/g, ' ')
                     .trim();
-            }
+                const ativ = garantirAtividade(idx, nomeAtiv);
+                ativ.nome = nomeAtiv;
+                ativ.emailAction = emailActionPadrao;
 
-            const ativ = garantirAtividade(idx, nomeAtivDialog);
+                const acessaramGlobal = normalizarListaAlunosGeral(itemAtiv.studentswithaccess);
+                const naoAcessaramGlobal = normalizarListaAlunosGeral(itemAtiv.studentswithnoaccess);
 
-            // Extrai metadados do formulário nativo de envio de e-mail (email.php?id=...)
-            const formEmail = divEl.querySelector('form[action*="email.php"]');
-            if (formEmail) {
-                const actAttr = (formEmail.getAttribute('action') || '').trim();
-                if (actAttr) {
-                    const urlRes = normalizarUrlMoodle(actAttr, `${window.location.origin}/blocks/analytics_graphs/`);
-                    if (urlRes) {
-                        ativ.emailAction = urlRes;
-                        emailActionPadrao = urlRes;
-                    }
-                }
-                const inpOther = formEmail.querySelector('input[name="other"]');
-                const valOther = inpOther ? String(inpOther.value || inpOther.getAttribute('value') || '').trim() : '';
-                if (valOther) {
-                    if (tipoAS === 'S' && !ativ.emailOtherS) ativ.emailOtherS = valOther;
-                    if (tipoAS === 'A' && !ativ.emailOtherA) ativ.emailOtherA = valOther;
-                }
-            }
+                ativ.global.acessaram = acessaramGlobal;
+                ativ.global.naoAcessaram = naoAcessaramGlobal;
+                ativ.global.idsAcesso = acessaramGlobal.map(a => a.userId).filter(Boolean);
+                ativ.global.idsSemAcesso = naoAcessaramGlobal.map(a => a.userId).filter(Boolean);
 
-            // Lista de nomes de alunos dentro do <p> + userIds dentro de <input name="ids[]"> (suporta vírgula em 1 único input ou múltiplos inputs)
-            const pEl = divEl.querySelector('p');
-            const textoNomes = pEl ? (pEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
-            const nomesArr = textoNomes
-                ? textoNomes.split(',').map(s => s.trim()).filter(Boolean)
-                : [];
-            const idsArr = [];
-            Array.from(divEl.querySelectorAll('input[name="ids[]"], input[name="ids"]')).forEach(inp => {
-                const bruto = String(inp.value || inp.getAttribute('value') || '').trim();
-                if (!bruto) return;
-                bruto.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean).forEach(idNum => idsArr.push(idNum));
+                grupos.forEach(g => {
+                    const accGrupo = g.membersSet.size > 0
+                        ? acessaramGlobal.filter(al => al.userId && g.membersSet.has(al.userId))
+                        : [];
+                    const semGrupo = g.membersSet.size > 0
+                        ? naoAcessaramGlobal.filter(al => al.userId && g.membersSet.has(al.userId))
+                        : [];
+                    ativ.porGrupo.set(g.groupValue, {
+                        acessaram: accGrupo,
+                        naoAcessaram: semGrupo,
+                        idsAcesso: accGrupo.map(a => a.userId).filter(Boolean),
+                        idsSemAcesso: semGrupo.map(a => a.userId).filter(Boolean)
+                    });
+                });
+            });
+        }
+
+        // Fonte secundária (fallback caso o Moodle gere .div_nomes estático no HTML)
+        let emailActionResolvida = emailActionPadrao;
+        if (mapaAtividades.size === 0) {
+            categoriasJs.forEach((catNome, idx) => {
+                if (catNome) garantirAtividade(idx, catNome);
             });
 
-            const paresOk = idsArr.length === nomesArr.length && idsArr.length > 0;
-            const alunosLista = nomesArr.map((nomeAl, i) => ({
-                nome: nomeAl,
-                userId: paresOk ? idsArr[i] : ''
-            }));
+            const divNomesEls = Array.from(doc.querySelectorAll('div.div_nomes[id]'));
+            divNomesEls.forEach(divEl => {
+                const idAttr = (divEl.getAttribute('id') || '').trim();
+                const mGrupo = idAttr.match(/^(\d+)-(A|S)-group-(.+)$/i);
+                const mGlobal = !mGrupo ? idAttr.match(/^(\d+)-(A|S)$/i) : null;
+                if (!mGrupo && !mGlobal) return;
 
-            if (groupVal !== null) {
-                if (!ativ.porGrupo.has(groupVal)) {
-                    ativ.porGrupo.set(groupVal, { acessaram: [], naoAcessaram: [], idsAcesso: [], idsSemAcesso: [] });
+                const idx = parseInt((mGrupo || mGlobal)[1], 10);
+                const tipoAS = (mGrupo || mGlobal)[2].toUpperCase();
+                const groupVal = mGrupo ? mGrupo[3] : null;
+
+                if (!tituloCurso) {
+                    const h3 = divEl.querySelector('h3');
+                    if (h3 && h3.textContent) {
+                        tituloCurso = h3.textContent.replace(/^Curso:\s*/i, '').replace(/\s+/g, ' ').trim();
+                    }
                 }
-                const bucket = ativ.porGrupo.get(groupVal);
-                if (tipoAS === 'A') {
-                    bucket.acessaram = alunosLista;
-                    bucket.idsAcesso = idsArr;
+
+                let nomeAtivDialog = '';
+                const cloneCab = divEl.cloneNode(true);
+                cloneCab.querySelectorAll('h3, p, form, script, style').forEach(n => n.remove());
+                const txtCab = (cloneCab.textContent || '').replace(/\s+/g, ' ').trim();
+                if (txtCab) {
+                    nomeAtivDialog = txtCab
+                        .replace(/^(?:sem\s+acesso|acesso|no\s+access|access)\s*[-–—:]\s*/i, '')
+                        .trim();
+                }
+
+                const ativ = garantirAtividade(idx, nomeAtivDialog);
+
+                const formEmail = divEl.querySelector('form[action*="email.php"]');
+                if (formEmail) {
+                    const actAttr = (formEmail.getAttribute('action') || '').trim();
+                    if (actAttr) {
+                        const urlRes = normalizarUrlMoodle(actAttr, `${window.location.origin}/blocks/analytics_graphs/`);
+                        if (urlRes) {
+                            ativ.emailAction = urlRes;
+                            emailActionResolvida = urlRes;
+                        }
+                    }
+                    const inpOther = formEmail.querySelector('input[name="other"]');
+                    const valOther = inpOther ? String(inpOther.value || inpOther.getAttribute('value') || '').trim() : '';
+                    if (valOther) {
+                        if (tipoAS === 'S') ativ.emailOtherS = valOther;
+                        if (tipoAS === 'A') ativ.emailOtherA = valOther;
+                    }
+                }
+
+                // Seleciona apenas o <p> direto com os nomes dos alunos (nunca o <p> "Assunto:" de dentro do <form>)
+                const pNomes = Array.from(divEl.children).find(ch => ch.tagName === 'P')
+                    || Array.from(divEl.querySelectorAll('p')).find(p => !p.closest('form'));
+                const textoNomes = pNomes ? (pNomes.textContent || '').replace(/\s+/g, ' ').trim() : '';
+                const nomesArr = textoNomes
+                    ? textoNomes.split(',').map(s => s.trim()).filter(Boolean)
+                    : [];
+                const idsArr = [];
+                Array.from(divEl.querySelectorAll('input[name="ids[]"], input[name="ids"]')).forEach(inp => {
+                    const bruto = String(inp.value || inp.getAttribute('value') || '').trim();
+                    if (!bruto) return;
+                    bruto.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean).forEach(idNum => idsArr.push(idNum));
+                });
+
+                const paresOk = idsArr.length === nomesArr.length && idsArr.length > 0;
+                const alunosLista = nomesArr.map((nomeAl, i) => ({
+                    nome: nomeAl,
+                    userId: paresOk ? idsArr[i] : ''
+                }));
+
+                if (groupVal !== null) {
+                    if (!ativ.porGrupo.has(groupVal)) {
+                        ativ.porGrupo.set(groupVal, { acessaram: [], naoAcessaram: [], idsAcesso: [], idsSemAcesso: [] });
+                    }
+                    const bucket = ativ.porGrupo.get(groupVal);
+                    if (tipoAS === 'A') {
+                        bucket.acessaram = alunosLista;
+                        bucket.idsAcesso = idsArr;
+                    } else {
+                        bucket.naoAcessaram = alunosLista;
+                        bucket.idsSemAcesso = idsArr;
+                    }
                 } else {
-                    bucket.naoAcessaram = alunosLista;
-                    bucket.idsSemAcesso = idsArr;
+                    if (tipoAS === 'A') {
+                        ativ.global.acessaram = alunosLista;
+                        ativ.global.idsAcesso = idsArr;
+                    } else {
+                        ativ.global.naoAcessaram = alunosLista;
+                        ativ.global.idsSemAcesso = idsArr;
+                    }
                 }
-            } else {
-                if (tipoAS === 'A') {
-                    ativ.global.acessaram = alunosLista;
-                    ativ.global.idsAcesso = idsArr;
-                } else {
-                    ativ.global.naoAcessaram = alunosLista;
-                    ativ.global.idsSemAcesso = idsArr;
-                }
-            }
-        });
+            });
+        }
 
         const atividades = Array.from(mapaAtividades.values()).sort((a, b) => a.idx - b.idx);
 
@@ -3418,7 +3574,7 @@
             courseId: Number(courseId),
             tituloCurso: tituloCurso || obterTituloDocumentoMoodle(document) || `Encontro #${courseId}`,
             urlGraph,
-            emailActionPadrao,
+            emailActionPadrao: emailActionResolvida,
             grupos,
             mapaGrupos,
             atividades,
@@ -3426,20 +3582,19 @@
         };
     }
 
-    async function enviarEmailGraficoAnalise({ courseId, actionUrl, ids, other = '', subject, texto, ccteachers = true }) {
+    async function enviarEmailGraficoAnalise({ courseId, actionUrl, ids, other = '0', subject, texto, ccteachers = true }) {
         const idsUnicos = Array.from(new Set((ids || []).map(v => String(v || '').trim()).filter(Boolean)));
         if (idsUnicos.length === 0) {
             throw new Error('Nenhum destinatário válido (ID Moodle) encontrado para envio.');
         }
         const urlPost = actionUrl || `${window.location.origin}/blocks/analytics_graphs/email.php?id=${encodeURIComponent(courseId)}`;
+        const otherInt = parseInt(other, 10);
         const params = new URLSearchParams();
-        params.append('other', String(other || ''));
-        params.append('ids[]', idsUnicos.join(','));
+        params.append('other', Number.isFinite(otherInt) ? String(otherInt) : '0');
+        params.append('ids', idsUnicos.join(','));
         params.append('subject', String(subject || '').trim());
         params.append('texto', String(texto || '').trim());
-        if (ccteachers) {
-            params.append('ccteachers', 'on');
-        }
+        params.append('ccteachers', ccteachers ? '1' : '0');
 
         const res = await fetch(urlPost, {
             method: 'POST',
@@ -3458,7 +3613,7 @@
         if (/\/login(\/|$|\?)/i.test(urlFinal) || /id="login"/i.test(respTexto)) {
             throw new Error('Sessão expirada. Faça login novamente no Moodle.');
         }
-        if (/class="[^"]*\b(errormessage|alert-danger)\b/i.test(respTexto)) {
+        if (/class="[^"]*\b(errormessage|alert-danger)\b/i.test(respTexto) || /missingparam|errorcode/i.test(respTexto)) {
             throw new Error('O Moodle retornou um erro ao processar o envio de e-mail.');
         }
         return { ok: true, qtdEnviados: idsUnicos.length };
@@ -4073,7 +4228,7 @@
             const mapaNaoAcessaram = new Map();
             const rawIdsSemAcessoFallback = new Set();
 
-            const usarGlobalFallback = dadosAtuais && dadosAtuais.grupos.length === 0 && tutorAtivoDash === 'TODAS';
+            const usarGlobalFallback = Boolean(dadosAtuais && dadosAtuais.grupos.length === 0);
             if (usarGlobalFallback) {
                 (atividade.global.acessaram || []).forEach(al => {
                     const k = al.userId || al.nome.toUpperCase();

@@ -1,4 +1,4 @@
-# 🎓 Assistente Moodle Demà — Equipe Bojador (v5.2)
+# 🎓 Assistente Moodle Demà — Equipe Bojador (v5.3)
 
 Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegadores baseados em Chromium) desenvolvida para automatizar a rotina pedagógica dos instrutores e tutores da **Unidade Bojador** na plataforma **Moodle Demà Digital** (`demadigital.renapsi.org.br`).
 
@@ -24,7 +24,7 @@ Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegad
 
 ## 🚀 1. Visão Geral e Principais Funcionalidades
 
-O **Assistente Moodle Demà v5.2** elimina o trabalho manual repetitivo de marcar dezenas de checkboxes de alunos ou configurar dezenas de caixas de grupos e datas nas atividades do Moodle:
+O **Assistente Moodle Demà v5.3** elimina o trabalho manual repetitivo de marcar dezenas de checkboxes de alunos ou configurar dezenas de caixas de grupos e datas nas atividades do Moodle:
 
 - **Dashboard de Gráficos de Análise (Acessos aos Recursos/Atividades)**: Ao clicar em **`📊 Gráficos`** (requer login ativo na plataforma), acessa automaticamente os dados de *Acessos aos recursos/atividades* (`block_analytics_graphs`) e consolida **todas as turmas do Tutor de uma só vez** separadas por **☀️ Manhã** e **🌇 Tarde**, exibindo todos os alunos que **não fizeram** cada atividade (ex.: *Fórum de Abertura*, *Tarefa*, *Questionário*), além de matriz geral de pendências, cópia rápida e exportação `.CSV`.
 
