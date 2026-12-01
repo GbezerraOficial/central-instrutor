@@ -3341,7 +3341,7 @@
         }
 
         // 1. Extrai todos os grupos / turmas + membros a partir do JSON embutido (`var groups = ...`) e/ou seletor `#group_select`
-        const gruposJson = extrairJsonDeVariavelJs(htmlTexto, 'groups');
+        const groupsJson = extrairJsonDeVariavelJs(htmlTexto, 'groups');
         const geralJson = extrairJsonDeVariavelJs(htmlTexto, 'geral');
         const coursenameJson = extrairJsonDeVariavelJs(htmlTexto, 'coursename');
 
