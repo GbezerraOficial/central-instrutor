@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Assistente Moodle Demà - Equipe Bojador",
-  "version": "5.1",
-  "description": "Seleção precisa de participantes (M/V), abertura de mensagem, restrições de acesso (5+ blocos), auditoria de vídeos Panda (todos os blocos), memória do painel minimizado e sincronização em nuvem.",
+  "version": "5.2",
+  "description": "Seleção precisa de participantes (M/V), restrições de acesso (5+ blocos), Dashboard de Gráficos de Análise por Tutor/Turno, auditoria Panda, memória do painel minimizado e sync em nuvem.",
   "permissions": ["storage"],
   "host_permissions": [
     "https://raw.githubusercontent.com/*",
@@ -19,7 +19,7 @@
       "48": "icon48.png",
       "128": "icon128.png"
     },
-    "default_title": "Assistente Moodle Demà - Equipe Bojador v5.1",
+    "default_title": "Assistente Moodle Demà - Equipe Bojador v5.2",
     "default_popup": "popup.html"
   },
   "options_page": "admin.html",

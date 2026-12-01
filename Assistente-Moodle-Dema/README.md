@@ -1,4 +1,4 @@
-# 🎓 Assistente Moodle Demà — Equipe Bojador (v5.1)
+# 🎓 Assistente Moodle Demà — Equipe Bojador (v5.2)
 
 Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegadores baseados em Chromium) desenvolvida para automatizar a rotina pedagógica dos instrutores e tutores da **Unidade Bojador** na plataforma **Moodle Demà Digital** (`demadigital.renapsi.org.br`).
 
@@ -24,7 +24,9 @@ Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegad
 
 ## 🚀 1. Visão Geral e Principais Funcionalidades
 
-O **Assistente Moodle Demà v5.1** elimina o trabalho manual repetitivo de marcar dezenas de checkboxes de alunos ou configurar dezenas de caixas de grupos e datas nas atividades do Moodle:
+O **Assistente Moodle Demà v5.2** elimina o trabalho manual repetitivo de marcar dezenas de checkboxes de alunos ou configurar dezenas de caixas de grupos e datas nas atividades do Moodle:
+
+- **Dashboard de Gráficos de Análise (Acessos aos Recursos/Atividades)**: Ao clicar em **`📊 Gráficos`** (requer login ativo na plataforma), acessa automaticamente os dados de *Acessos aos recursos/atividades* (`block_analytics_graphs`) e consolida **todas as turmas do Tutor de uma só vez** separadas por **☀️ Manhã** e **🌇 Tarde**, exibindo todos os alunos que **não fizeram** cada atividade (ex.: *Fórum de Abertura*, *Tarefa*, *Questionário*), além de matriz geral de pendências, cópia rápida e exportação `.CSV`.
 
 - **Memória do Estado Minimizado**: Ao clicar em minimizar (`—`), o painel lembra automaticamente dessa preferência entre páginas, recarregamentos e abas do Moodle (salvo em `localStorage` + `chrome.storage.local`) até que você clique em expandir (`➕`).
 
@@ -175,11 +177,15 @@ No próprio painel flutuante dentro do Moodle, há três botões de ferramentas 
 
 ---
 
-### 4.5. Gráfico de Análise Automático
-Ao clicar no botão **📊 Gráfico** no painel flutuante:
-1. **Resumo da Sala Atual**: Se houver participantes ou grupos carregados na página, exibe uma barra proporcional **☀️ Manhã vs. 🌇 Tarde** e badges com a quantidade de turmas por dia da semana (`Diário (.0)`, `2ª (.2)`, `3ª (.3)`, etc.).
-2. **Turmas por Tutor**: Lista todos os tutores com barras proporcionais de suas turmas de Manhã e Tarde, mostrando quantas turmas o tutor tem na planilha e quantas estão presentes na sala atual. Clicar em qualquer tutor no gráfico altera imediatamente o filtro ativo.
-3. **Módulos e Janelas Pedagógicas**: Lista os 9 módulos oficiais, totais de turmas, divisão por tutor e regras de janela pedagógica.
+### 4.5. Dashboard de Gráficos de Análise (Acessos aos Recursos/Atividades)
+Ao clicar no botão **`📊 Gráficos`** no painel flutuante (ou no ícone **`📊`** do cabeçalho — **disponível apenas quando logado na plataforma Demà Digital**):
+1. **Acesso Automático ao Gráfico de Análise**: O assistente consulta automaticamente `/blocks/analytics_graphs/graphresourcestartup.php` e `graphresourceurl.php` do Encontro atual (ou de qualquer Encontro selecionado no seletor do topo).
+2. **Consolidação por Tutor e Turno (sem precisar selecionar turma por turma)**:
+   - Selecione o **Tutor** (com detecção automática de substituição de janela) e alterne entre **☀️ Manhã**, **🌇 Tarde** ou **📊 Ambos**.
+   - Todas as turmas daquele tutor no turno escolhido são somadas automaticamente em uma visão única (com chips clicáveis caso queira isolar/ocultar uma turma específica).
+3. **Quem Fez vs. Quem Não Fez por Atividade**:
+   - Na coluna esquerda, clique em qualquer atividade (ex.: **Fórum de Abertura**, **Questionário**, **Tarefa**).
+   - Na coluna direita, veja imediatamente **todos os alunos do turno que NÃO fizeram** (com o código da turma ao lado de cada nome e link direto para o perfil), alterne para **✅ Fizeram** ou **📋 Geral por Aluno (Pendências)**, agrupe por turma e exporte via **`📋 Copiar Lista`** ou **`📊 Baixar CSV`**.
 
 ---
 

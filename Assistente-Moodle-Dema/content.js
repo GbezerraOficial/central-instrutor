@@ -1,7 +1,7 @@
 (async function() {
     'use strict';
 
-    const VERSAO_EXTENSAO = '5.1';
+    const VERSAO_EXTENSAO = '5.2';
     const VERSAO_BANCO_TURMAS = '4.6.2';
     const LIMITE_TUTORES_PERS = 80;
     const LIMITE_TURMAS_LISTA = 2000;
@@ -3065,6 +3065,1569 @@
         });
     }
 
+    // =========================================================================
+    // MOTOR & DASHBOARD — GRÁFICO DE ANÁLISE (ACESSOS AOS RECURSOS/ATIVIDADES)
+    // Consolida todas as turmas do Tutor por Turno (Manhã / Tarde) e Atividade
+    // Requer usuário autenticado na plataforma Moodle (demadigital.renapsi.org.br)
+    // =========================================================================
+    function usuarioEstaLogadoNoMoodle(docOpcional = document) {
+        try {
+            const urlAtual = String(window.location.href || '');
+            if (/\/login(\/|$|\?)/i.test(window.location.pathname || '')) return false;
+            const d = docOpcional || document;
+            if (!d || !d.body) return false;
+            if (d.body.classList.contains('notloggedin')) return false;
+            if (d.querySelector('form#login, #loginbtn, .loginform, form[action*="/login/index.php"]')) return false;
+            if (window.M && window.M.cfg && typeof window.M.cfg.sesskey === 'string' && window.M.cfg.sesskey.length > 0) {
+                // Confirma que não é sessão de visitante/guest sem menu de usuário
+                const temLinkLogin = Boolean(d.querySelector('.logininfo a[href*="/login/index.php"], .usermenu .login a[href*="/login/"]'));
+                const temMenuLogado = Boolean(d.querySelector('.usermenu .userbutton, [data-region="usermenu"] .avatar, a[href*="logout.php"], #user-menu-toggle'));
+                if (temLinkLogin && !temMenuLogado) return false;
+                return true;
+            }
+            if (d.querySelector('a[href*="logout.php"], .usermenu .userbutton, #user-menu-toggle, [data-region="usermenu"] .avatar')) {
+                return true;
+            }
+            return !(/\/login/i.test(urlAtual)) && Boolean(d.querySelector('#region-main'));
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function extrairCourseIdAtualMoodle() {
+        try {
+            if (window.M && window.M.cfg && Number(window.M.cfg.courseId) > 1) {
+                return Number(window.M.cfg.courseId);
+            }
+        } catch (e) {}
+        const linkGraf = document.querySelector('a[href*="blocks/analytics_graphs/graphresourcestartup.php"]');
+        if (linkGraf) {
+            const mG = (linkGraf.getAttribute('href') || '').match(/[?&]id=(\d+)/i);
+            if (mG && parseInt(mG[1], 10) > 1) return parseInt(mG[1], 10);
+        }
+        const mUrl = String(window.location.href || '').match(/\/(?:course\/view|user\/index|blocks\/analytics_graphs\/[^/?]+|grade\/report\/[^/?]+\/index)\.php\?[^#]*\bid=(\d+)/i);
+        if (mUrl && parseInt(mUrl[1], 10) > 1) return parseInt(mUrl[1], 10);
+        const idDoc = extrairCourseIdDeUrlOuDoc(window.location.href, document);
+        if (idDoc && idDoc > 1) return idDoc;
+        const linkCursoBread = document.querySelector('.breadcrumb a[href*="/course/view.php?id="], #page-navbar a[href*="/course/view.php?id="]');
+        if (linkCursoBread) {
+            const mB = (linkCursoBread.getAttribute('href') || '').match(/[?&]id=(\d+)/i);
+            if (mB && parseInt(mB[1], 10) > 1) return parseInt(mB[1], 10);
+        }
+        return null;
+    }
+
+    function inferirSlugModuloAnalytics(rotuloBruto) {
+        const s = String(rotuloBruto || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+        if (!s) return '';
+        if (s.includes('tarefa') || s === 'assign') return 'assign';
+        if (s.includes('bigbluebutton')) return 'bigbluebuttonbn';
+        if (s.includes('pesquisa de aval') || s === 'survey') return 'survey';
+        if (s.includes('pesquisa') || s === 'feedback') return 'feedback';
+        if (s.includes('forum')) return 'forum';
+        if (s.includes('questionario') || s === 'quiz') return 'quiz';
+        if (s.includes('scorm')) return 'scorm';
+        if (s.includes('arquivo') || s === 'resource') return 'resource';
+        if (s.includes('rotulo') || s.includes('area de texto') || s === 'label') return 'label';
+        if (s.includes('pagina') || s === 'page') return 'page';
+        if (s === 'url' || s.includes('link')) return 'url';
+        if (s.includes('livro') || s === 'book') return 'book';
+        if (s.includes('licao') || s === 'lesson') return 'lesson';
+        if (s.includes('h5p')) return 'h5pactivity';
+        if (s.includes('pasta') || s === 'folder') return 'folder';
+        if (s.includes('glossario') || s === 'glossary') return 'glossary';
+        if (s.includes('escolha') || s === 'choice') return 'choice';
+        if (s.includes('chat')) return 'chat';
+        if (s.includes('wiki')) return 'wiki';
+        if (s.includes('laboratorio') || s === 'workshop') return 'workshop';
+        return '';
+    }
+
+    function extrairCategoriasHighchartsDoHtml(htmlTexto) {
+        if (!htmlTexto || typeof htmlTexto !== 'string') return [];
+        const regexes = [
+            /categories\s*:\s*(\[[\s\S]*?\])/,
+            /xAxis\s*:\s*\{[\s\S]{0,600}?categories\s*:\s*(\[[\s\S]*?\])/
+        ];
+        for (const rx of regexes) {
+            const m = htmlTexto.match(rx);
+            if (!m || !m[1]) continue;
+            const bruto = m[1].trim();
+            try {
+                const parsed = JSON.parse(bruto);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    return parsed.map(x => String(x == null ? '' : x).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+                }
+            } catch (e) {
+                // Fallback para strings com aspas simples no JS gerado pelo Highcharts
+                const itens = [];
+                const rxItem = /(['"])((?:\\.|(?!\1).)*)\1/g;
+                let mi;
+                while ((mi = rxItem.exec(bruto)) !== null) {
+                    const dec = mi[2]
+                        .replace(/\\'/g, "'")
+                        .replace(/\\"/g, '"')
+                        .replace(/\\\//g, '/')
+                        .replace(/<[^>]+>/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    itens.push(dec);
+                }
+                if (itens.length > 0) return itens;
+            }
+        }
+        return [];
+    }
+
+    async function carregarConfiguracaoGraficoAnalise(courseId, sinalAbort = null) {
+        const urlStartup = `${window.location.origin}/blocks/analytics_graphs/graphresourcestartup.php?id=${encodeURIComponent(courseId)}`;
+        const { doc, urlFinal } = await buscarDocumentoHtmlMoodle(urlStartup, sinalAbort);
+        if (/\/login(\/|$|\?)/i.test(urlFinal || '') || !doc || doc.querySelector('form#login, #loginbtn')) {
+            throw new Error('LOGIN_REQUIRED');
+        }
+
+        const form = doc.querySelector('form[action*="graphresourceurl"], form');
+        if (!form) {
+            throw new Error('O bloco "Gráficos de Análise / Acessos aos recursos/atividades" não está disponível neste encontro.');
+        }
+
+        const modulos = [];
+        const checks = Array.from(form.querySelectorAll('input[type="checkbox"][name^="mod"]'));
+        checks.forEach((chk) => {
+            const name = (chk.getAttribute('name') || '').trim();
+            if (!name) return;
+
+            let rotulo = '';
+            const nextNode = chk.nextSibling;
+            if (nextNode && nextNode.nodeType === Node.TEXT_NODE && nextNode.textContent.trim()) {
+                rotulo = nextNode.textContent.replace(/\s+/g, ' ').trim();
+            } else if (chk.nextElementSibling) {
+                rotulo = (chk.nextElementSibling.textContent || '').replace(/\s+/g, ' ').trim();
+            } else if (chk.parentElement) {
+                rotulo = (chk.parentElement.textContent || '').replace(/\s+/g, ' ').trim();
+            }
+
+            const valAttr = (chk.getAttribute('value') || '').trim();
+            const slug = (valAttr && valAttr.toLowerCase() !== 'on')
+                ? valAttr
+                : (inferirSlugModuloAnalytics(rotulo) || valAttr || name);
+
+            const rotuloLimpo = rotulo || slug;
+            // Por padrão seleciona todas as atividades/recursos exceto "Rótulo" (label)
+            const selecionadoPadrao = slug.toLowerCase() !== 'label';
+            modulos.push({
+                name,
+                slug,
+                rotulo: rotuloLimpo,
+                selecionado: selecionadoPadrao
+            });
+        });
+
+        // Se só existir Rótulo ou nenhum selecionado por padrão, marca todos
+        if (modulos.length > 0 && !modulos.some(m => m.selecionado)) {
+            modulos.forEach(m => { m.selecionado = true; });
+        }
+
+        const inputFrom = form.querySelector('input[name="from"]');
+        const dataInicioPadrao = (inputFrom && inputFrom.getAttribute('value')) ? inputFrom.getAttribute('value').trim() : '2023-01-01';
+        const chkHidden = form.querySelector('input[name="hidden"]');
+
+        return {
+            courseId: Number(courseId),
+            urlStartup,
+            modulos,
+            dataInicioPadrao,
+            possuiOpcaoHidden: Boolean(chkHidden)
+        };
+    }
+
+    async function buscarDadosGraficoAnalise(courseId, { modulosSelecionados, dataInicio, incluirOcultos = false }, sinalAbort = null) {
+        const params = new URLSearchParams();
+        (modulosSelecionados || []).forEach(m => {
+            if (m && m.name && m.slug) {
+                params.append(m.name, m.slug);
+            }
+        });
+        params.append('id', String(courseId));
+        if (dataInicio) params.append('from', dataInicio);
+        if (incluirOcultos) params.append('hidden', 'true');
+
+        const urlGraph = `${window.location.origin}/blocks/analytics_graphs/graphresourceurl.php?${params.toString()}`;
+        const { doc, urlFinal, htmlTexto } = await buscarDocumentoHtmlMoodle(urlGraph, sinalAbort);
+        if (/\/login(\/|$|\?)/i.test(urlFinal || '') || !doc || doc.querySelector('form#login, #loginbtn')) {
+            throw new Error('LOGIN_REQUIRED');
+        }
+
+        // 1. Extrai todos os grupos / turmas disponíveis no seletor #group_select
+        const grupos = [];
+        const mapaGrupos = new Map();
+        const selGrupo = doc.getElementById('group_select');
+        if (selGrupo && selGrupo.options) {
+            Array.from(selGrupo.options).forEach(opt => {
+                const val = String(opt.value || '').trim();
+                const nome = (opt.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!val || val === '-' || !nome) return;
+                const cods = extrairCodigosDeTexto(nome);
+                const codBase = cods.length > 0 ? cods[0] : nome;
+                const codigoNorm = normalizarCodigoTurma(codBase);
+                const turno = REGEX_MANHA.test(nome) ? 'M' : (REGEX_TARDE.test(nome) ? 'V' : 'OUTRO');
+                const diaEfetivo = obterDiaEfetivoDaTurma(codigoNorm);
+                const objGrupo = {
+                    groupValue: val,
+                    nomeTurma: nome,
+                    codigoNorm,
+                    turno,
+                    diaEfetivo
+                };
+                grupos.push(objGrupo);
+                mapaGrupos.set(val, objGrupo);
+            });
+        }
+
+        // 2. Extrai nomes ordenados das atividades (Highcharts categories + fallback nos diálogos .div_nomes)
+        const categoriasJs = extrairCategoriasHighchartsDoHtml(htmlTexto);
+        const mapaAtividades = new Map();
+
+        function garantirAtividade(idx, nomeFallback = '') {
+            if (!mapaAtividades.has(idx)) {
+                const nomeInit = (categoriasJs[idx] || nomeFallback || `Atividade ${idx + 1}`).trim();
+                mapaAtividades.set(idx, {
+                    idx,
+                    nome: nomeInit,
+                    porGrupo: new Map(),
+                    global: { acessaram: [], naoAcessaram: [] }
+                });
+            } else if (nomeFallback) {
+                const atual = mapaAtividades.get(idx);
+                if (!atual.nome || /^Atividade \d+$/i.test(atual.nome)) {
+                    atual.nome = nomeFallback.trim();
+                }
+            }
+            return mapaAtividades.get(idx);
+        }
+
+        categoriasJs.forEach((catNome, idx) => {
+            if (catNome) garantirAtividade(idx, catNome);
+        });
+
+        let tituloCurso = '';
+        const divNomesEls = Array.from(doc.querySelectorAll('div.div_nomes[id]'));
+        divNomesEls.forEach(divEl => {
+            const idAttr = (divEl.getAttribute('id') || '').trim();
+            const mGrupo = idAttr.match(/^(\d+)-(A|S)-group-(.+)$/i);
+            const mGlobal = !mGrupo ? idAttr.match(/^(\d+)-(A|S)$/i) : null;
+            if (!mGrupo && !mGlobal) return;
+
+            const idx = parseInt((mGrupo || mGlobal)[1], 10);
+            const tipoAS = (mGrupo || mGlobal)[2].toUpperCase();
+            const groupVal = mGrupo ? mGrupo[3] : null;
+
+            // Título do curso (<h3>Curso: ...</h3>)
+            if (!tituloCurso) {
+                const h3 = divEl.querySelector('h3');
+                if (h3 && h3.textContent) {
+                    tituloCurso = h3.textContent.replace(/^Curso:\s*/i, '').replace(/\s+/g, ' ').trim();
+                }
+            }
+
+            // Nome da atividade extraído do texto próprio do diálogo ("Acesso - Fórum de Abertura")
+            let nomeAtivDialog = '';
+            const cloneCab = divEl.cloneNode(true);
+            cloneCab.querySelectorAll('h3, p, form, script, style').forEach(n => n.remove());
+            const txtCab = (cloneCab.textContent || '').replace(/\s+/g, ' ').trim();
+            if (txtCab) {
+                nomeAtivDialog = txtCab
+                    .replace(/^(?:sem\s+acesso|acesso|no\s+access|access)\s*[-–—:]\s*/i, '')
+                    .trim();
+            }
+
+            const ativ = garantirAtividade(idx, nomeAtivDialog);
+
+            // Lista de nomes de alunos dentro do <p> + userIds dentro de <input name="ids[]">
+            const pEl = divEl.querySelector('p');
+            const textoNomes = pEl ? (pEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+            const nomesArr = textoNomes
+                ? textoNomes.split(',').map(s => s.trim()).filter(Boolean)
+                : [];
+            const idsArr = Array.from(divEl.querySelectorAll('input[name="ids[]"]'))
+                .map(inp => String(inp.value || inp.getAttribute('value') || '').trim())
+                .filter(Boolean);
+
+            const paresOk = idsArr.length === nomesArr.length;
+            const alunosLista = nomesArr.map((nomeAl, i) => ({
+                nome: nomeAl,
+                userId: paresOk ? idsArr[i] : ''
+            }));
+
+            if (groupVal !== null) {
+                if (!ativ.porGrupo.has(groupVal)) {
+                    ativ.porGrupo.set(groupVal, { acessaram: [], naoAcessaram: [] });
+                }
+                const bucket = ativ.porGrupo.get(groupVal);
+                if (tipoAS === 'A') bucket.acessaram = alunosLista;
+                else bucket.naoAcessaram = alunosLista;
+            } else {
+                if (tipoAS === 'A') ativ.global.acessaram = alunosLista;
+                else ativ.global.naoAcessaram = alunosLista;
+            }
+        });
+
+        const atividades = Array.from(mapaAtividades.values()).sort((a, b) => a.idx - b.idx);
+
+        return {
+            courseId: Number(courseId),
+            tituloCurso: tituloCurso || obterTituloDocumentoMoodle(document) || `Encontro #${courseId}`,
+            urlGraph,
+            grupos,
+            mapaGrupos,
+            atividades,
+            carregadoEm: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        };
+    }
+
+    function resolverGruposDoTutorNoDashboard(tutorSelecionado, gruposCurso) {
+        const lista = Array.isArray(gruposCurso) ? gruposCurso : [];
+        if (!tutorSelecionado || tutorSelecionado === 'TODAS') {
+            return { grupos: lista, substitutoDe: null, tutorEfetivo: 'TODAS' };
+        }
+        const setTitular = obterSetNormalizadoDoInstrutor(tutorSelecionado);
+        const diretos = lista.filter(g => setTitular.has(g.codigoNorm));
+        if (diretos.length > 0) {
+            return { grupos: diretos, substitutoDe: null, tutorEfetivo: tutorSelecionado };
+        }
+        // Verifica se está cobrindo algum colega via regra de substituição de janela
+        const candidatos = temChavePropria(SUBSTITUICOES_JANELA, tutorSelecionado) ? SUBSTITUICOES_JANELA[tutorSelecionado] : [];
+        for (const colega of candidatos) {
+            const setCol = obterSetNormalizadoDoInstrutor(colega);
+            const cobrindo = lista.filter(g => setCol.has(g.codigoNorm));
+            if (cobrindo.length > 0) {
+                return { grupos: cobrindo, substitutoDe: colega, tutorEfetivo: colega };
+            }
+        }
+        return { grupos: [], substitutoDe: null, tutorEfetivo: tutorSelecionado };
+    }
+
+    let modalDashboardGraficosEl = null;
+    let aoReabrirDashboardGraficos = null;
+
+    function abrirDashboardGraficoAnalise(aoNotificarPainel = null) {
+        if (!usuarioEstaLogadoNoMoodle(document)) {
+            if (typeof aoNotificarPainel === 'function') {
+                aoNotificarPainel('erro', '🔒 Login Necessário', 'O Dashboard de Gráficos só funciona quando você está logado na plataforma Demà Digital.');
+            } else {
+                alert('🔒 Faça login na plataforma Demà Digital para acessar o Dashboard de Gráficos de Análise.');
+            }
+            return;
+        }
+
+        if (modalDashboardGraficosEl && document.body.contains(modalDashboardGraficosEl)) {
+            modalDashboardGraficosEl.style.display = 'flex';
+            if (typeof aoReabrirDashboardGraficos === 'function') {
+                aoReabrirDashboardGraficos();
+            }
+            return;
+        }
+
+        if (!document.getElementById('dema-estilo-dashboard-graficos')) {
+            const st = document.createElement('style');
+            st.id = 'dema-estilo-dashboard-graficos';
+            st.textContent = `
+                #dema-modal-dashboard-graficos .dema-dash-scroll {
+                    overflow-y: auto !important;
+                    overflow-x: hidden !important;
+                }
+                #dema-modal-dashboard-graficos .dema-dash-scroll::-webkit-scrollbar {
+                    width: 10px !important;
+                    height: 10px !important;
+                }
+                #dema-modal-dashboard-graficos .dema-dash-scroll::-webkit-scrollbar-track {
+                    background: #e2e8f0 !important;
+                    border-radius: 6px !important;
+                }
+                #dema-modal-dashboard-graficos .dema-dash-scroll::-webkit-scrollbar-thumb {
+                    background: #64748b !important;
+                    border-radius: 6px !important;
+                    border: 2px solid #e2e8f0 !important;
+                }
+                #dema-modal-dashboard-graficos .dema-dash-scroll::-webkit-scrollbar-thumb:hover {
+                    background: #334155 !important;
+                }
+            `;
+            (document.head || document.documentElement).appendChild(st);
+        }
+
+        let ctrlAbortDash = null;
+        let courseIdAtual = extrairCourseIdAtualMoodle();
+        let configAtual = null;
+        let dadosAtuais = null;
+
+        let tutorAtivoDash = getInstrutorAtivo();
+        let turnoAtivoDash = 'M'; // 'M' (Manhã), 'V' (Tarde), 'TODOS' (Ambos)
+        let diaFiltroDash = 'TODOS'; // 'TODOS' | '2' | '3' | '4' | '5' | '6'
+        let turmasDesmarcadasManualmente = new Set();
+        let atividadeSelecionadaIdx = null;
+        let abaDetalheAtiva = 'SEM_ACESSO'; // 'SEM_ACESSO' | 'ACESSO' | 'MATRIZ_ALUNOS'
+        let modoAgrupamentoLista = 'LISTA'; // 'LISTA' | 'POR_TURMA'
+        let termoBuscaAluno = '';
+
+        const overlay = document.createElement('div');
+        overlay.id = 'dema-modal-dashboard-graficos';
+        overlay.style.cssText = `
+            position: fixed; inset: 0; z-index: 100001;
+            background: rgba(15, 23, 42, 0.76); backdrop-filter: blur(2px);
+            display: flex; align-items: center; justify-content: center;
+            padding: 14px; box-sizing: border-box;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        `;
+        modalDashboardGraficosEl = overlay;
+
+        const janela = document.createElement('div');
+        janela.style.cssText = `
+            background: #f8fafc; width: 1320px; max-width: 100%; height: 93vh; max-height: 94vh;
+            border-radius: 14px; border: 2px solid #001ae6;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.38);
+            display: flex; flex-direction: column; overflow: hidden; color: #0f172a;
+        `;
+        overlay.appendChild(janela);
+
+        // TOPO DO DASHBOARD
+        const topo = document.createElement('div');
+        topo.style.cssText = 'background: linear-gradient(135deg, #001ae6 0%, #1d4ed8 100%); color:#fff; padding:13px 18px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-shrink:0;';
+
+        const topoEsq = document.createElement('div');
+        const titDash = document.createElement('div');
+        titDash.style.cssText = 'font-size:16px; font-weight:800; display:flex; align-items:center; gap:8px;';
+        titDash.textContent = '📊 Dashboard — Gráfico de Análise (Acessos aos Recursos/Atividades)';
+        const subDash = document.createElement('div');
+        subDash.style.cssText = 'font-size:12px; opacity:0.92; margin-top:2px;';
+        subDash.textContent = 'Visão consolidada de todas as turmas do Tutor por Turno (Manhã / Tarde) e Atividade.';
+        topoEsq.appendChild(titDash);
+        topoEsq.appendChild(subDash);
+
+        const topoDir = document.createElement('div');
+        topoDir.style.cssText = 'display:flex; align-items:center; gap:8px;';
+
+        const linkGraficoOriginal = document.createElement('a');
+        linkGraficoOriginal.target = '_blank';
+        linkGraficoOriginal.rel = 'noopener noreferrer';
+        linkGraficoOriginal.textContent = '↗ Abrir Gráfico Original';
+        linkGraficoOriginal.style.cssText = 'display:none; background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.35); border-radius:8px; padding:6px 11px; font-weight:700; font-size:11.5px; text-decoration:none;';
+
+        const btnFecharDash = document.createElement('button');
+        btnFecharDash.type = 'button';
+        btnFecharDash.textContent = '✖ Fechar';
+        btnFecharDash.style.cssText = 'background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.4); border-radius:8px; padding:6px 12px; font-weight:700; font-size:12px; cursor:pointer;';
+        btnFecharDash.addEventListener('click', () => {
+            overlay.style.display = 'none';
+        });
+
+        topoDir.appendChild(linkGraficoOriginal);
+        topoDir.appendChild(btnFecharDash);
+        topo.appendChild(topoEsq);
+        topo.appendChild(topoDir);
+        janela.appendChild(topo);
+
+        const onKeyEsc = (ev) => {
+            if (ev.key === 'Escape' && overlay.style.display !== 'none') {
+                overlay.style.display = 'none';
+            }
+        };
+        document.addEventListener('keydown', onKeyEsc);
+
+        // CORPO ROLÁVEL DO DASHBOARD
+        const corpoDash = document.createElement('div');
+        corpoDash.className = 'dema-dash-scroll';
+        corpoDash.style.cssText = 'flex:1; padding:14px 16px; display:flex; flex-direction:column; gap:12px; min-height:0;';
+        janela.appendChild(corpoDash);
+
+        // BARRA DE CONTROLE: ENCONTRO + CONFIGURAÇÃO DE ACESSOS
+        const cardControle = document.createElement('div');
+        cardControle.style.cssText = 'background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:11px 14px; display:flex; flex-direction:column; gap:10px; flex-shrink:0;';
+
+        const linhaCurso = document.createElement('div');
+        linhaCurso.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px; align-items:center;';
+
+        const lblEncontro = document.createElement('strong');
+        lblEncontro.style.cssText = 'font-size:12px; color:#1e293b;';
+        lblEncontro.textContent = '📚 Encontro:';
+
+        const selectEncontroDash = document.createElement('select');
+        selectEncontroDash.style.cssText = 'flex:1; min-width:240px; padding:6px 9px; border:1px solid #93c5fd; border-radius:7px; font-size:12px; font-weight:700; color:#1e3a8a; background:#fff;';
+
+        const encontrosDaPagina = extrairEncontrosDeDocModulo(document, window.location.href);
+        if (courseIdAtual) {
+            const opAtual = document.createElement('option');
+            opAtual.value = String(courseIdAtual);
+            opAtual.textContent = `📍 Encontro Aberto: ${obterTituloDocumentoMoodle(document) || `ID ${courseIdAtual}`}`;
+            selectEncontroDash.appendChild(opAtual);
+        }
+        encontrosDaPagina.forEach(enc => {
+            const cId = extrairCourseIdDeUrlOuDoc(enc.url, null);
+            if (!cId || String(cId) === String(courseIdAtual)) return;
+            const op = document.createElement('option');
+            op.value = String(cId);
+            op.textContent = `📘 ${enc.titulo}`;
+            selectEncontroDash.appendChild(op);
+        });
+        if (selectEncontroDash.options.length > 0 && !courseIdAtual) {
+            courseIdAtual = parseInt(selectEncontroDash.options[0].value, 10);
+        }
+
+        const lblDataInicio = document.createElement('label');
+        lblDataInicio.style.cssText = 'display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; color:#334155;';
+        lblDataInicio.textContent = '📅 Desde:';
+        const inputDataInicioDash = document.createElement('input');
+        inputDataInicioDash.type = 'date';
+        inputDataInicioDash.style.cssText = 'padding:5px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:11.5px;';
+        lblDataInicio.appendChild(inputDataInicioDash);
+
+        const lblOcultos = document.createElement('label');
+        lblOcultos.style.cssText = 'display:inline-flex; align-items:center; gap:4px; font-size:11.5px; color:#334155; cursor:pointer;';
+        const chkOcultosDash = document.createElement('input');
+        chkOcultosDash.type = 'checkbox';
+        lblOcultos.appendChild(chkOcultosDash);
+        lblOcultos.appendChild(document.createTextNode('Itens ocultos'));
+
+        const btnToggleTiposAtiv = document.createElement('button');
+        btnToggleTiposAtiv.type = 'button';
+        btnToggleTiposAtiv.textContent = '⚙️ Tipos de Atividade ▾';
+        btnToggleTiposAtiv.style.cssText = 'background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:7px; padding:6px 10px; font-size:11.5px; font-weight:700; cursor:pointer;';
+
+        const btnRecarregarDados = document.createElement('button');
+        btnRecarregarDados.type = 'button';
+        btnRecarregarDados.textContent = '🔄 Atualizar Gráfico';
+        btnRecarregarDados.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:7px; padding:7px 13px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        linhaCurso.appendChild(lblEncontro);
+        linhaCurso.appendChild(selectEncontroDash);
+        linhaCurso.appendChild(lblDataInicio);
+        linhaCurso.appendChild(lblOcultos);
+        linhaCurso.appendChild(btnToggleTiposAtiv);
+        linhaCurso.appendChild(btnRecarregarDados);
+        cardControle.appendChild(linhaCurso);
+
+        // PAINEL RECOLHÍVEL DE TIPOS DE ATIVIDADE (mod1..modN)
+        const boxTiposAtiv = document.createElement('div');
+        boxTiposAtiv.style.cssText = 'display:none; flex-wrap:wrap; gap:8px; align-items:center; background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:8px 10px;';
+        btnToggleTiposAtiv.addEventListener('click', () => {
+            const ab = boxTiposAtiv.style.display !== 'none';
+            boxTiposAtiv.style.display = ab ? 'none' : 'flex';
+            btnToggleTiposAtiv.textContent = ab ? '⚙️ Tipos de Atividade ▾' : '⚙️ Tipos de Atividade ▴';
+        });
+        cardControle.appendChild(boxTiposAtiv);
+
+        // LINHA 2: FILTROS INSTANTÂNEOS POR TUTOR, TURNO (MANHÃ / TARDE) E DIA
+        const linhaFiltrosTutor = document.createElement('div');
+        linhaFiltrosTutor.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding-top:8px; border-top:1px solid #e2e8f0;';
+
+        const lblTutorDash = document.createElement('strong');
+        lblTutorDash.style.cssText = 'font-size:12px; color:#1e293b;';
+        lblTutorDash.textContent = '👤 Tutor:';
+
+        const selectTutorDash = document.createElement('select');
+        selectTutorDash.style.cssText = 'padding:6px 10px; border:1px solid #93c5fd; border-radius:7px; font-size:12px; font-weight:700; color:#0f172a; background:#fff; min-width:190px;';
+
+        function preencherSelectTutoresDash() {
+            selectTutorDash.replaceChildren();
+            const opTodas = document.createElement('option');
+            opTodas.value = 'TODAS';
+            opTodas.textContent = '🌐 Todas as Turmas do Encontro';
+            selectTutorDash.appendChild(opTodas);
+
+            Object.keys(INSTRUTORES_PADRAO).forEach(nome => {
+                const op = document.createElement('option');
+                op.value = nome;
+                op.textContent = `👤 ${nome}`;
+                selectTutorDash.appendChild(op);
+            });
+            obterTutoresPersonalizados()
+                .filter(n => !temChavePropria(INSTRUTORES_PADRAO, n))
+                .forEach(nome => {
+                    const op = document.createElement('option');
+                    op.value = nome;
+                    op.textContent = `⭐ ${nome}`;
+                    selectTutorDash.appendChild(op);
+                });
+            selectTutorDash.value = (tutorAtivoDash === 'TODAS' || instrutorValido(tutorAtivoDash)) ? tutorAtivoDash : 'TODAS';
+        }
+        preencherSelectTutoresDash();
+
+        const grupoTurnoDash = document.createElement('div');
+        grupoTurnoDash.style.cssText = 'display:inline-flex; gap:5px; align-items:center;';
+
+        const btnTurnoM = document.createElement('button');
+        btnTurnoM.type = 'button';
+        const btnTurnoV = document.createElement('button');
+        btnTurnoV.type = 'button';
+        const btnTurnoAmbos = document.createElement('button');
+        btnTurnoAmbos.type = 'button';
+
+        grupoTurnoDash.appendChild(btnTurnoM);
+        grupoTurnoDash.appendChild(btnTurnoV);
+        grupoTurnoDash.appendChild(btnTurnoAmbos);
+
+        const selectDiaDash = document.createElement('select');
+        selectDiaDash.style.cssText = 'padding:6px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; font-weight:700; color:#334155; background:#fff;';
+        [
+            { v: 'TODOS', t: '📅 Todos os Dias' },
+            { v: '2', t: '2ª Feira (+ Diárias)' },
+            { v: '3', t: '3ª Feira (+ Diárias)' },
+            { v: '4', t: '4ª Feira (+ Diárias)' },
+            { v: '5', t: '5ª Feira (+ Diárias)' },
+            { v: '6', t: '6ª Feira (+ Diárias)' }
+        ].forEach(d => {
+            const op = document.createElement('option');
+            op.value = d.v;
+            op.textContent = d.t;
+            selectDiaDash.appendChild(op);
+        });
+
+        const badgeSubstituicaoDash = document.createElement('span');
+        badgeSubstituicaoDash.style.cssText = 'display:none; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700;';
+
+        linhaFiltrosTutor.appendChild(lblTutorDash);
+        linhaFiltrosTutor.appendChild(selectTutorDash);
+        linhaFiltrosTutor.appendChild(grupoTurnoDash);
+        linhaFiltrosTutor.appendChild(selectDiaDash);
+        linhaFiltrosTutor.appendChild(badgeSubstituicaoDash);
+        cardControle.appendChild(linhaFiltrosTutor);
+
+        // LINHA 3: CHIPS DE TURMAS DO TUTOR NO TURNO (TODAS SELECIONADAS DE UMA VEZ!)
+        const linhaChipsTurmas = document.createElement('div');
+        linhaChipsTurmas.style.cssText = 'display:none; flex-wrap:wrap; gap:5px; align-items:center; max-height:74px; overflow-y:auto; padding-top:4px;';
+        cardControle.appendChild(linhaChipsTurmas);
+
+        corpoDash.appendChild(cardControle);
+
+        // BANNER DE STATUS / CARREGAMENTO
+        const bannerStatusDash = document.createElement('div');
+        bannerStatusDash.style.cssText = 'display:none; padding:10px 14px; border-radius:9px; font-size:12.5px; font-weight:700; flex-shrink:0;';
+        corpoDash.appendChild(bannerStatusDash);
+
+        function mostrarBannerDash(tipo, msg) {
+            if (!msg) {
+                bannerStatusDash.style.display = 'none';
+                return;
+            }
+            bannerStatusDash.style.display = 'block';
+            bannerStatusDash.textContent = msg;
+            if (tipo === 'erro') {
+                bannerStatusDash.style.background = '#fef2f2';
+                bannerStatusDash.style.border = '1px solid #fecaca';
+                bannerStatusDash.style.color = '#991b1b';
+            } else if (tipo === 'aviso') {
+                bannerStatusDash.style.background = '#fffbeb';
+                bannerStatusDash.style.border = '1px solid #fde68a';
+                bannerStatusDash.style.color = '#92400e';
+            } else {
+                bannerStatusDash.style.background = '#eff6ff';
+                bannerStatusDash.style.border = '1px solid #bfdbfe';
+                bannerStatusDash.style.color = '#1e3a8a';
+            }
+        }
+
+        // FAIXA DE KPIs (4 CARDS)
+        const gridKpis = document.createElement('div');
+        gridKpis.style.cssText = 'display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; flex-shrink:0;';
+
+        function criarCardKpi(rotulo, corBorda, corValor) {
+            const c = document.createElement('div');
+            c.style.cssText = `background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${corBorda}; border-radius:9px; padding:10px 12px; display:flex; flex-direction:column; gap:2px;`;
+            const lbl = document.createElement('div');
+            lbl.style.cssText = 'font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;';
+            lbl.textContent = rotulo;
+            const val = document.createElement('div');
+            val.style.cssText = `font-size:21px; font-weight:800; color:${corValor}; line-height:1.15;`;
+            val.textContent = '—';
+            const det = document.createElement('div');
+            det.style.cssText = 'font-size:11px; color:#475569;';
+            det.textContent = '';
+            c.appendChild(lbl);
+            c.appendChild(val);
+            c.appendChild(det);
+            return { el: c, val, det };
+        }
+
+        const kpiTurmas = criarCardKpi('🏫 Turmas Filtradas', '#001ae6', '#001ae6');
+        const kpiAlunos = criarCardKpi('👥 Alunos no Turno', '#0284c7', '#0369a1');
+        const kpiFizeram = criarCardKpi('✅ Fizeram / Acessaram', '#16a34a', '#15803d');
+        const kpiNaoFizeram = criarCardKpi('❌ Não Fizeram (Sem Acesso)', '#dc2626', '#b91c1c');
+
+        gridKpis.appendChild(kpiTurmas.el);
+        gridKpis.appendChild(kpiAlunos.el);
+        gridKpis.appendChild(kpiFizeram.el);
+        gridKpis.appendChild(kpiNaoFizeram.el);
+        corpoDash.appendChild(gridKpis);
+
+        // GRADE PRINCIPAL: COLUNA ESQUERDA (GRÁFICO DE ATIVIDADES) + COLUNA DIREITA (LISTA DE ALUNOS)
+        const gridPrincipal = document.createElement('div');
+        gridPrincipal.style.cssText = 'display:grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.35fr); gap:12px; flex:1; min-height:360px;';
+
+        // PAINEL ESQUERDO: GRÁFICO DE BARRAS DAS ATIVIDADES
+        const cardAtividades = document.createElement('div');
+        cardAtividades.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:320px;';
+
+        const topoAtiv = document.createElement('div');
+        topoAtiv.style.cssText = 'padding:10px 12px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:6px;';
+        const titAtivCol = document.createElement('strong');
+        titAtivCol.style.cssText = 'font-size:12.5px; color:#0f172a;';
+        titAtivCol.textContent = '📊 Atividades do Encontro (clique para ver quem não fez)';
+        topoAtiv.appendChild(titAtivCol);
+        cardAtividades.appendChild(topoAtiv);
+
+        const listaAtividadesEl = document.createElement('div');
+        listaAtividadesEl.className = 'dema-dash-scroll';
+        listaAtividadesEl.style.cssText = 'flex:1; padding:10px; display:flex; flex-direction:column; gap:7px;';
+        cardAtividades.appendChild(listaAtividadesEl);
+
+        // PAINEL DIREITO: DETALHAMENTO DE ALUNOS (SEM ACESSO / ACESSO / MATRIZ)
+        const cardAlunos = document.createElement('div');
+        cardAlunos.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; min-height:320px;';
+
+        const topoAlunos = document.createElement('div');
+        topoAlunos.style.cssText = 'padding:10px 12px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; display:flex; flex-direction:column; gap:8px;';
+
+        const linhaCabAlunos = document.createElement('div');
+        linhaCabAlunos.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
+        const titAlunosCol = document.createElement('strong');
+        titAlunosCol.style.cssText = 'font-size:13px; color:#0f172a;';
+        titAlunosCol.textContent = '👥 Alunos — Selecione uma atividade à esquerda';
+
+        const acoesExportAlunos = document.createElement('div');
+        acoesExportAlunos.style.cssText = 'display:flex; gap:5px; align-items:center; flex-wrap:wrap;';
+
+        const btnCopiarListaAlunos = document.createElement('button');
+        btnCopiarListaAlunos.type = 'button';
+        btnCopiarListaAlunos.textContent = '📋 Copiar Lista';
+        btnCopiarListaAlunos.style.cssText = 'background:#e65100; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:700; cursor:pointer;';
+
+        const btnBaixarCsvDash = document.createElement('button');
+        btnBaixarCsvDash.type = 'button';
+        btnBaixarCsvDash.textContent = '📊 Baixar CSV';
+        btnBaixarCsvDash.style.cssText = 'background:#16a34a; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:700; cursor:pointer;';
+
+        acoesExportAlunos.appendChild(btnCopiarListaAlunos);
+        acoesExportAlunos.appendChild(btnBaixarCsvDash);
+        linhaCabAlunos.appendChild(titAlunosCol);
+        linhaCabAlunos.appendChild(acoesExportAlunos);
+        topoAlunos.appendChild(linhaCabAlunos);
+
+        const linhaAbasEBusca = document.createElement('div');
+        linhaAbasEBusca.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;';
+
+        const grupoAbasDetalhe = document.createElement('div');
+        grupoAbasDetalhe.style.cssText = 'display:flex; gap:5px; flex-wrap:wrap;';
+
+        const btnAbaSemAcesso = document.createElement('button');
+        btnAbaSemAcesso.type = 'button';
+        const btnAbaComAcesso = document.createElement('button');
+        btnAbaComAcesso.type = 'button';
+        const btnAbaMatriz = document.createElement('button');
+        btnAbaMatriz.type = 'button';
+
+        grupoAbasDetalhe.appendChild(btnAbaSemAcesso);
+        grupoAbasDetalhe.appendChild(btnAbaComAcesso);
+        grupoAbasDetalhe.appendChild(btnAbaMatriz);
+
+        const grupoBuscaAgrup = document.createElement('div');
+        grupoBuscaAgrup.style.cssText = 'display:flex; gap:5px; align-items:center; flex:1; min-width:210px; justify-content:flex-end;';
+
+        const inputBuscaAlunoDash = document.createElement('input');
+        inputBuscaAlunoDash.type = 'text';
+        inputBuscaAlunoDash.placeholder = '🔎 Buscar aluno ou turma...';
+        inputBuscaAlunoDash.style.cssText = 'flex:1; min-width:130px; max-width:230px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:11.5px; background:#fff;';
+
+        const btnAlternarAgrup = document.createElement('button');
+        btnAlternarAgrup.type = 'button';
+        btnAlternarAgrup.textContent = '🏫 Por Turma';
+        btnAlternarAgrup.title = 'Alternar entre lista única e agrupado por turma';
+        btnAlternarAgrup.style.cssText = 'background:#fff; color:#334155; border:1px solid #cbd5e1; border-radius:6px; padding:5px 8px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap;';
+
+        grupoBuscaAgrup.appendChild(inputBuscaAlunoDash);
+        grupoBuscaAgrup.appendChild(btnAlternarAgrup);
+
+        linhaAbasEBusca.appendChild(grupoAbasDetalhe);
+        linhaAbasEBusca.appendChild(grupoBuscaAgrup);
+        topoAlunos.appendChild(linhaAbasEBusca);
+
+        const badgeFeedbackDash = document.createElement('div');
+        badgeFeedbackDash.style.cssText = 'display:none; font-size:11.5px; font-weight:700; color:#15803d;';
+        topoAlunos.appendChild(badgeFeedbackDash);
+
+        cardAlunos.appendChild(topoAlunos);
+
+        const listaAlunosEl = document.createElement('div');
+        listaAlunosEl.className = 'dema-dash-scroll';
+        listaAlunosEl.style.cssText = 'flex:1; padding:10px 12px; display:flex; flex-direction:column; gap:6px;';
+        cardAlunos.appendChild(listaAlunosEl);
+
+        gridPrincipal.appendChild(cardAtividades);
+        gridPrincipal.appendChild(cardAlunos);
+        corpoDash.appendChild(gridPrincipal);
+
+        function mostrarFeedbackDash(msg, cor = '#15803d') {
+            badgeFeedbackDash.textContent = msg;
+            badgeFeedbackDash.style.color = cor;
+            badgeFeedbackDash.style.display = 'block';
+            setTimeout(() => { badgeFeedbackDash.style.display = 'none'; }, 4000);
+        }
+
+        function obterGruposFiltradosDash() {
+            if (!dadosAtuais) return { gruposTutor: [], gruposNoTurno: [], gruposAtivos: [], substitutoDe: null };
+            const resTutor = resolverGruposDoTutorNoDashboard(tutorAtivoDash, dadosAtuais.grupos);
+            const gruposTutor = resTutor.grupos;
+
+            const filtrarPorDia = (arr) => {
+                if (diaFiltroDash === 'TODOS') return arr;
+                const dAlvo = parseInt(diaFiltroDash, 10);
+                return arr.filter(g => g.diaEfetivo === 0 || g.diaEfetivo === dAlvo);
+            };
+
+            const gruposTutorDia = filtrarPorDia(gruposTutor);
+            const gruposManha = gruposTutorDia.filter(g => g.turno === 'M');
+            const gruposTarde = gruposTutorDia.filter(g => g.turno === 'V');
+
+            let gruposNoTurno = gruposTutorDia;
+            if (turnoAtivoDash === 'M') gruposNoTurno = gruposManha;
+            else if (turnoAtivoDash === 'V') gruposNoTurno = gruposTarde;
+
+            const gruposAtivos = gruposNoTurno.filter(g => !turmasDesmarcadasManualmente.has(g.groupValue));
+
+            return {
+                gruposTutor: gruposTutorDia,
+                gruposManha,
+                gruposTarde,
+                gruposNoTurno,
+                gruposAtivos,
+                substitutoDe: resTutor.substitutoDe
+            };
+        }
+
+        function consolidarAlunosDaAtividade(atividade, gruposAtivos) {
+            const mapaAcessaram = new Map();
+            const mapaNaoAcessaram = new Map();
+
+            const usarGlobalFallback = dadosAtuais && dadosAtuais.grupos.length === 0 && tutorAtivoDash === 'TODAS';
+            if (usarGlobalFallback) {
+                (atividade.global.acessaram || []).forEach(al => {
+                    const k = al.userId || al.nome.toUpperCase();
+                    if (!mapaAcessaram.has(k)) mapaAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: ['Geral'] });
+                });
+                (atividade.global.naoAcessaram || []).forEach(al => {
+                    const k = al.userId || al.nome.toUpperCase();
+                    if (!mapaNaoAcessaram.has(k)) mapaNaoAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: ['Geral'] });
+                });
+            } else {
+                gruposAtivos.forEach(g => {
+                    const bucket = atividade.porGrupo.get(g.groupValue);
+                    if (!bucket) return;
+                    (bucket.acessaram || []).forEach(al => {
+                        const k = al.userId || al.nome.toUpperCase();
+                        if (!mapaAcessaram.has(k)) {
+                            mapaAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: [g.nomeTurma] });
+                        } else if (!mapaAcessaram.get(k).turmas.includes(g.nomeTurma)) {
+                            mapaAcessaram.get(k).turmas.push(g.nomeTurma);
+                        }
+                    });
+                    (bucket.naoAcessaram || []).forEach(al => {
+                        const k = al.userId || al.nome.toUpperCase();
+                        if (!mapaNaoAcessaram.has(k)) {
+                            mapaNaoAcessaram.set(k, { nome: al.nome, userId: al.userId, turmas: [g.nomeTurma] });
+                        } else if (!mapaNaoAcessaram.get(k).turmas.includes(g.nomeTurma)) {
+                            mapaNaoAcessaram.get(k).turmas.push(g.nomeTurma);
+                        }
+                    });
+                });
+            }
+
+            // Se o mesmo aluno estiver em duas turmas e já fez em uma delas, não duplica em "Não fizeram"
+            mapaAcessaram.forEach((_, k) => {
+                if (mapaNaoAcessaram.has(k)) mapaNaoAcessaram.delete(k);
+            });
+
+            const acessaram = Array.from(mapaAcessaram.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+            const naoAcessaram = Array.from(mapaNaoAcessaram.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+            return { acessaram, naoAcessaram, total: acessaram.length + naoAcessaram.length };
+        }
+
+        function construirMatrizAlunos(atividades, gruposAtivos) {
+            const mapaAlunos = new Map();
+            atividades.forEach(ativ => {
+                const cons = consolidarAlunosDaAtividade(ativ, gruposAtivos);
+                cons.acessaram.forEach(al => {
+                    const k = al.userId || al.nome.toUpperCase();
+                    if (!mapaAlunos.has(k)) {
+                        mapaAlunos.set(k, { nome: al.nome, userId: al.userId, turmas: new Set(), feitas: [], pendentes: [] });
+                    }
+                    const reg = mapaAlunos.get(k);
+                    al.turmas.forEach(t => reg.turmas.add(t));
+                    reg.feitas.push(ativ.nome);
+                });
+                cons.naoAcessaram.forEach(al => {
+                    const k = al.userId || al.nome.toUpperCase();
+                    if (!mapaAlunos.has(k)) {
+                        mapaAlunos.set(k, { nome: al.nome, userId: al.userId, turmas: new Set(), feitas: [], pendentes: [] });
+                    }
+                    const reg = mapaAlunos.get(k);
+                    al.turmas.forEach(t => reg.turmas.add(t));
+                    reg.pendentes.push(ativ.nome);
+                });
+            });
+            return Array.from(mapaAlunos.values())
+                .map(r => ({ ...r, turmas: Array.from(r.turmas) }))
+                .sort((a, b) => (b.pendentes.length - a.pendentes.length) || a.nome.localeCompare(b.nome, 'pt-BR'));
+        }
+
+        function estilizarBotaoSegmentado(btn, ativo, corAtiva) {
+            btn.style.cssText = `
+                border: 1px solid ${ativo ? corAtiva : '#cbd5e1'};
+                background: ${ativo ? corAtiva : '#ffffff'};
+                color: ${ativo ? '#ffffff' : '#334155'};
+                border-radius: 999px; padding: 5px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+            `;
+        }
+
+        function renderizarDashboardCompleto() {
+            if (!dadosAtuais) return;
+
+            const ctx = obterGruposFiltradosDash();
+            estilizarBotaoSegmentado(btnTurnoM, turnoAtivoDash === 'M', '#001ae6');
+            btnTurnoM.textContent = `☀️ Manhã (${ctx.gruposManha.length})`;
+            estilizarBotaoSegmentado(btnTurnoV, turnoAtivoDash === 'V', '#e65100');
+            btnTurnoV.textContent = `🌇 Tarde (${ctx.gruposTarde.length})`;
+            estilizarBotaoSegmentado(btnTurnoAmbos, turnoAtivoDash === 'TODOS', '#0f172a');
+            btnTurnoAmbos.textContent = `📊 Ambos (${ctx.gruposTutor.length})`;
+
+            if (ctx.substitutoDe) {
+                badgeSubstituicaoDash.style.display = 'inline-block';
+                badgeSubstituicaoDash.textContent = `🔁 Substituição: turmas de ${ctx.substitutoDe}`;
+            } else {
+                badgeSubstituicaoDash.style.display = 'none';
+            }
+
+            // Chips de turmas do tutor no turno
+            linhaChipsTurmas.replaceChildren();
+            if (ctx.gruposNoTurno.length > 0) {
+                linhaChipsTurmas.style.display = 'flex';
+                const btnTodasT = document.createElement('button');
+                btnTodasT.type = 'button';
+                const todasMarcadas = turmasDesmarcadasManualmente.size === 0;
+                btnTodasT.textContent = todasMarcadas
+                    ? `✅ Todas as ${ctx.gruposNoTurno.length} turmas selecionadas`
+                    : `☑️ Selecionar Todas (${ctx.gruposNoTurno.length})`;
+                btnTodasT.style.cssText = `background:${todasMarcadas ? '#dcfce7' : '#e2e8f0'}; color:${todasMarcadas ? '#166534' : '#334155'}; border:1px solid ${todasMarcadas ? '#86efac' : '#cbd5e1'}; border-radius:999px; padding:2px 9px; font-size:10.5px; font-weight:700; cursor:pointer;`;
+                btnTodasT.addEventListener('click', () => {
+                    turmasDesmarcadasManualmente.clear();
+                    renderizarDashboardCompleto();
+                });
+                linhaChipsTurmas.appendChild(btnTodasT);
+
+                ctx.gruposNoTurno.forEach(g => {
+                    const ativo = !turmasDesmarcadasManualmente.has(g.groupValue);
+                    const chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.textContent = `${ativo ? '✓ ' : ''}${g.nomeTurma}`;
+                    chip.title = ativo ? 'Clique para ocultar esta turma temporariamente' : 'Clique para incluir esta turma';
+                    chip.style.cssText = `
+                        background:${ativo ? '#eff6ff' : '#f1f5f9'};
+                        color:${ativo ? '#1e3a8a' : '#94a3b8'};
+                        border:1px solid ${ativo ? '#93c5fd' : '#cbd5e1'};
+                        border-radius:999px; padding:2px 8px; font-size:10.5px; font-weight:700; font-family:monospace; cursor:pointer;
+                        text-decoration:${ativo ? 'none' : 'line-through'};
+                    `;
+                    chip.addEventListener('click', () => {
+                        if (turmasDesmarcadasManualmente.has(g.groupValue)) {
+                            turmasDesmarcadasManualmente.delete(g.groupValue);
+                        } else {
+                            turmasDesmarcadasManualmente.add(g.groupValue);
+                        }
+                        renderizarDashboardCompleto();
+                    });
+                    linhaChipsTurmas.appendChild(chip);
+                });
+            } else {
+                linhaChipsTurmas.style.display = 'none';
+            }
+
+            // Aviso se o tutor não tiver turmas neste encontro/turno
+            if (dadosAtuais.grupos.length > 0 && ctx.gruposTutor.length === 0 && tutorAtivoDash !== 'TODAS') {
+                mostrarBannerDash('aviso', `ℹ️ Nenhuma turma de "${tutorAtivoDash}" foi encontrada neste encontro. Troque o Tutor acima ou selecione "🌐 Todas as Turmas do Encontro".`);
+            } else if (dadosAtuais.grupos.length > 0 && ctx.gruposNoTurno.length === 0) {
+                const rotTurno = turnoAtivoDash === 'M' ? 'Manhã' : (turnoAtivoDash === 'V' ? 'Tarde' : 'selecionado');
+                mostrarBannerDash('aviso', `ℹ️ Não há turmas do turno ${rotTurno} para o filtro atual. Experimente alternar para o outro turno acima.`);
+            } else {
+                mostrarBannerDash('', '');
+            }
+
+            // Calcula resumo de cada atividade para as turmas filtradas
+            const resumosAtiv = dadosAtuais.atividades.map(ativ => ({
+                ativ,
+                ...consolidarAlunosDaAtividade(ativ, ctx.gruposAtivos)
+            }));
+
+            // Seleciona automaticamente a primeira atividade com alunos (preferindo "Fórum de Abertura" se existir!)
+            if (atividadeSelecionadaIdx === null || !resumosAtiv.some(r => r.ativ.idx === atividadeSelecionadaIdx)) {
+                const forumAb = resumosAtiv.find(r => /f[oó]rum\s+de\s+abertura/i.test(r.ativ.nome));
+                const primeiraComDados = resumosAtiv.find(r => r.total > 0) || resumosAtiv[0];
+                atividadeSelecionadaIdx = forumAb ? forumAb.ativ.idx : (primeiraComDados ? primeiraComDados.ativ.idx : null);
+            }
+
+            const resumoSelecionado = resumosAtiv.find(r => r.ativ.idx === atividadeSelecionadaIdx) || null;
+            const matrizGeral = construirMatrizAlunos(dadosAtuais.atividades, ctx.gruposAtivos);
+
+            // Atualiza KPIs
+            const rotuloTurno = turnoAtivoDash === 'M' ? 'Manhã' : (turnoAtivoDash === 'V' ? 'Tarde' : 'Manhã + Tarde');
+            kpiTurmas.val.textContent = String(ctx.gruposAtivos.length);
+            kpiTurmas.det.textContent = `${rotuloTurno} • ${tutorAtivoDash === 'TODAS' ? 'Todas da sala' : tutorAtivoDash}`;
+
+            const totalAlunosUnicos = matrizGeral.length || (resumoSelecionado ? resumoSelecionado.total : 0);
+            kpiAlunos.val.textContent = String(totalAlunosUnicos);
+            kpiAlunos.det.textContent = `${dadosAtuais.atividades.length} atividade(s) analisada(s)`;
+
+            if (resumoSelecionado) {
+                const pctFez = resumoSelecionado.total > 0 ? Math.round((resumoSelecionado.acessaram.length / resumoSelecionado.total) * 100) : 0;
+                const pctNao = resumoSelecionado.total > 0 ? (100 - pctFez) : 0;
+                kpiFizeram.val.textContent = `${resumoSelecionado.acessaram.length} (${pctFez}%)`;
+                kpiFizeram.det.textContent = resumoSelecionado.ativ.nome.slice(0, 42);
+                kpiNaoFizeram.val.textContent = `${resumoSelecionado.naoAcessaram.length} (${pctNao}%)`;
+                kpiNaoFizeram.det.textContent = resumoSelecionado.ativ.nome.slice(0, 42);
+            } else {
+                kpiFizeram.val.textContent = '0';
+                kpiFizeram.det.textContent = 'Nenhuma atividade';
+                kpiNaoFizeram.val.textContent = '0';
+                kpiNaoFizeram.det.textContent = 'Nenhuma atividade';
+            }
+
+            // Renderiza Coluna Esquerda (Gráfico Horizontal Clicável de Todas as Atividades)
+            listaAtividadesEl.replaceChildren();
+            if (resumosAtiv.length === 0) {
+                const vazioAt = document.createElement('div');
+                vazioAt.style.cssText = 'padding:20px; text-align:center; color:#64748b; font-size:12px;';
+                vazioAt.textContent = 'Nenhuma atividade/recurso retornado para os tipos selecionados.';
+                listaAtividadesEl.appendChild(vazioAt);
+            } else {
+                resumosAtiv.forEach(item => {
+                    const sel = item.ativ.idx === atividadeSelecionadaIdx;
+                    const pctOk = item.total > 0 ? Math.round((item.acessaram.length / item.total) * 100) : 0;
+                    const pctPend = item.total > 0 ? (100 - pctOk) : 0;
+
+                    const card = document.createElement('div');
+                    card.style.cssText = `
+                        padding: 9px 11px; border-radius: 8px; cursor: pointer;
+                        border: 2px solid ${sel ? '#001ae6' : '#e2e8f0'};
+                        background: ${sel ? '#eff6ff' : '#ffffff'};
+                        display: flex; flex-direction: column; gap: 5px;
+                        transition: border-color 0.15s ease;
+                    `;
+                    card.addEventListener('click', () => {
+                        atividadeSelecionadaIdx = item.ativ.idx;
+                        if (abaDetalheAtiva === 'MATRIZ_ALUNOS') abaDetalheAtiva = 'SEM_ACESSO';
+                        renderizarDashboardCompleto();
+                    });
+
+                    const topC = document.createElement('div');
+                    topC.style.cssText = 'display:flex; justify-content:space-between; align-items:flex-start; gap:6px;';
+                    const nmAt = document.createElement('span');
+                    nmAt.style.cssText = `font-size:12px; font-weight:700; color:${sel ? '#001ae6' : '#0f172a'}; line-height:1.25;`;
+                    nmAt.textContent = item.ativ.nome;
+
+                    const badgePend = document.createElement('span');
+                    const temPend = item.naoAcessaram.length > 0;
+                    badgePend.textContent = temPend ? `❌ ${item.naoAcessaram.length} sem acesso` : '✅ 100% feito';
+                    badgePend.style.cssText = `
+                        flex-shrink:0; font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:999px;
+                        background:${temPend ? '#fee2e2' : '#dcfce7'};
+                        color:${temPend ? '#b91c1c' : '#166534'};
+                    `;
+                    topC.appendChild(nmAt);
+                    topC.appendChild(badgePend);
+
+                    const trilha = document.createElement('div');
+                    trilha.style.cssText = 'width:100%; height:9px; background:#e2e8f0; border-radius:5px; overflow:hidden; display:flex;';
+                    const bOk = document.createElement('div');
+                    bOk.style.cssText = `width:${pctOk}%; height:100%; background:#22c55e;`;
+                    const bNo = document.createElement('div');
+                    bNo.style.cssText = `width:${pctPend}%; height:100%; background:#ef4444;`;
+                    trilha.appendChild(bOk);
+                    trilha.appendChild(bNo);
+
+                    const rodC = document.createElement('div');
+                    rodC.style.cssText = 'display:flex; justify-content:space-between; font-size:10.5px; color:#475569; font-weight:600;';
+                    const spOk = document.createElement('span');
+                    spOk.style.color = '#15803d';
+                    spOk.textContent = `✅ Fizeram: ${item.acessaram.length} (${pctOk}%)`;
+                    const spNo = document.createElement('span');
+                    spNo.style.color = '#b91c1c';
+                    spNo.textContent = `❌ Não fizeram: ${item.naoAcessaram.length} (${pctPend}%)`;
+                    rodC.appendChild(spOk);
+                    rodC.appendChild(spNo);
+
+                    card.appendChild(topC);
+                    card.appendChild(trilha);
+                    card.appendChild(rodC);
+                    listaAtividadesEl.appendChild(card);
+                });
+            }
+
+            // Renderiza Coluna Direita (Alunos que Não Fizeram / Fizeram / Matriz Geral)
+            const qtdSem = resumoSelecionado ? resumoSelecionado.naoAcessaram.length : 0;
+            const qtdCom = resumoSelecionado ? resumoSelecionado.acessaram.length : 0;
+            estilizarBotaoSegmentado(btnAbaSemAcesso, abaDetalheAtiva === 'SEM_ACESSO', '#dc2626');
+            btnAbaSemAcesso.textContent = `❌ Não Fizeram (${qtdSem})`;
+            estilizarBotaoSegmentado(btnAbaComAcesso, abaDetalheAtiva === 'ACESSO', '#16a34a');
+            btnAbaComAcesso.textContent = `✅ Fizeram (${qtdCom})`;
+            estilizarBotaoSegmentado(btnAbaMatriz, abaDetalheAtiva === 'MATRIZ_ALUNOS', '#001ae6');
+            btnAbaMatriz.textContent = `📋 Geral por Aluno (${matrizGeral.length})`;
+
+            btnAlternarAgrup.style.display = abaDetalheAtiva === 'MATRIZ_ALUNOS' ? 'none' : 'inline-block';
+            btnAlternarAgrup.textContent = modoAgrupamentoLista === 'LISTA' ? '🏫 Agrupar por Turma' : '📋 Lista Corrida';
+
+            listaAlunosEl.replaceChildren();
+            const termo = termoBuscaAluno.trim().toLowerCase();
+
+            if (abaDetalheAtiva === 'MATRIZ_ALUNOS') {
+                titAlunosCol.textContent = `📋 Visão Geral de Pendências por Aluno (${rotuloTurno})`;
+                const filtradosM = matrizGeral.filter(r => {
+                    if (!termo) return true;
+                    return `${r.nome} ${r.turmas.join(' ')} ${r.pendentes.join(' ')}`.toLowerCase().includes(termo);
+                });
+                if (filtradosM.length === 0) {
+                    const vz = document.createElement('div');
+                    vz.style.cssText = 'padding:24px; text-align:center; color:#64748b; font-size:12.5px;';
+                    vz.textContent = 'Nenhum aluno encontrado para o filtro selecionado.';
+                    listaAlunosEl.appendChild(vz);
+                    return;
+                }
+                filtradosM.forEach((al, idxA) => {
+                    const row = document.createElement('div');
+                    const temPend = al.pendentes.length > 0;
+                    row.style.cssText = `padding:8px 10px; border-radius:8px; border:1px solid ${temPend ? '#fecaca' : '#bbf7d0'}; background:${temPend ? '#fffbfb' : '#f0fdf4'}; display:flex; flex-direction:column; gap:4px;`;
+
+                    const topR = document.createElement('div');
+                    topR.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;';
+
+                    const nomeBox = document.createElement('div');
+                    nomeBox.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+                    const numSp = document.createElement('span');
+                    numSp.style.cssText = 'font-size:11px; font-weight:800; color:#64748b;';
+                    numSp.textContent = `${idxA + 1}.`;
+                    nomeBox.appendChild(numSp);
+
+                    if (al.userId) {
+                        const aProf = document.createElement('a');
+                        aProf.href = `${window.location.origin}/user/view.php?id=${encodeURIComponent(al.userId)}&course=${encodeURIComponent(dadosAtuais.courseId)}`;
+                        aProf.target = '_blank';
+                        aProf.rel = 'noopener noreferrer';
+                        aProf.textContent = al.nome;
+                        aProf.style.cssText = 'font-size:12px; font-weight:700; color:#0f172a; text-decoration:none;';
+                        nomeBox.appendChild(aProf);
+                    } else {
+                        const nmSp = document.createElement('strong');
+                        nmSp.style.cssText = 'font-size:12px; color:#0f172a;';
+                        nmSp.textContent = al.nome;
+                        nomeBox.appendChild(nmSp);
+                    }
+
+                    al.turmas.forEach(t => {
+                        const tagT = document.createElement('span');
+                        tagT.textContent = t;
+                        tagT.style.cssText = 'font-size:10px; font-family:monospace; font-weight:700; background:#e0e7ff; color:#1e3a8a; padding:1px 6px; border-radius:4px;';
+                        nomeBox.appendChild(tagT);
+                    });
+
+                    const contSp = document.createElement('span');
+                    contSp.textContent = temPend
+                        ? `❌ Faltam ${al.pendentes.length} de ${al.feitas.length + al.pendentes.length}`
+                        : `✅ Concluiu todas (${al.feitas.length})`;
+                    contSp.style.cssText = `font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:${temPend ? '#fee2e2' : '#dcfce7'}; color:${temPend ? '#b91c1c' : '#166534'};`;
+
+                    topR.appendChild(nomeBox);
+                    topR.appendChild(contSp);
+                    row.appendChild(topR);
+
+                    if (temPend) {
+                        const pendTxt = document.createElement('div');
+                        pendTxt.style.cssText = 'font-size:11px; color:#991b1b; line-height:1.35;';
+                        pendTxt.textContent = `Falta fazer: ${al.pendentes.join(' • ')}`;
+                        row.appendChild(pendTxt);
+                    }
+                    listaAlunosEl.appendChild(row);
+                });
+                return;
+            }
+
+            if (!resumoSelecionado) {
+                titAlunosCol.textContent = '👥 Selecione uma atividade à esquerda';
+                return;
+            }
+
+            const ehSemAcesso = abaDetalheAtiva === 'SEM_ACESSO';
+            const listaBase = ehSemAcesso ? resumoSelecionado.naoAcessaram : resumoSelecionado.acessaram;
+            titAlunosCol.textContent = `${ehSemAcesso ? '❌ Não fizeram' : '✅ Fizeram'}: ${resumoSelecionado.ativ.nome} (${rotuloTurno})`;
+
+            const filtrados = listaBase.filter(al => {
+                if (!termo) return true;
+                return `${al.nome} ${al.turmas.join(' ')}`.toLowerCase().includes(termo);
+            });
+
+            if (filtrados.length === 0) {
+                const vz = document.createElement('div');
+                vz.style.cssText = 'padding:26px; text-align:center; color:#64748b; font-size:12.5px; font-weight:600;';
+                vz.textContent = listaBase.length === 0
+                    ? (ehSemAcesso
+                        ? '🎉 Todos os alunos das turmas filtradas já fizeram esta atividade!'
+                        : 'Nenhum aluno das turmas filtradas acessou esta atividade ainda.')
+                    : 'Nenhum aluno corresponde à busca digitada.';
+                listaAlunosEl.appendChild(vz);
+                return;
+            }
+
+            function criarLinhaAluno(al, numero) {
+                const row = document.createElement('div');
+                row.style.cssText = `
+                    display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+                    padding:7px 10px; border-radius:7px;
+                    border:1px solid ${ehSemAcesso ? '#fecaca' : '#bbf7d0'};
+                    background:${ehSemAcesso ? '#fffbfb' : '#f0fdf4'};
+                `;
+                const esq = document.createElement('div');
+                esq.style.cssText = 'display:flex; align-items:center; gap:7px; min-width:0;';
+                const idxSp = document.createElement('span');
+                idxSp.style.cssText = 'font-size:11px; font-weight:800; color:#64748b; min-width:22px;';
+                idxSp.textContent = `${numero}.`;
+                esq.appendChild(idxSp);
+
+                if (al.userId) {
+                    const aProf = document.createElement('a');
+                    aProf.href = `${window.location.origin}/user/view.php?id=${encodeURIComponent(al.userId)}&course=${encodeURIComponent(dadosAtuais.courseId)}`;
+                    aProf.target = '_blank';
+                    aProf.rel = 'noopener noreferrer';
+                    aProf.textContent = `${al.nome} ↗`;
+                    aProf.title = 'Abrir perfil do aluno no Moodle';
+                    aProf.style.cssText = 'font-size:12px; font-weight:700; color:#0f172a; text-decoration:none;';
+                    esq.appendChild(aProf);
+                } else {
+                    const nm = document.createElement('span');
+                    nm.style.cssText = 'font-size:12px; font-weight:700; color:#0f172a;';
+                    nm.textContent = al.nome;
+                    esq.appendChild(nm);
+                }
+
+                const dir = document.createElement('div');
+                dir.style.cssText = 'display:flex; gap:4px; flex-wrap:wrap;';
+                al.turmas.forEach(t => {
+                    const tag = document.createElement('span');
+                    tag.textContent = t;
+                    tag.style.cssText = `font-size:10.5px; font-family:monospace; font-weight:700; padding:2px 7px; border-radius:5px; background:${REGEX_MANHA.test(t) ? '#dbeafe' : (REGEX_TARDE.test(t) ? '#ffedd5' : '#e2e8f0')}; color:${REGEX_MANHA.test(t) ? '#1e40af' : (REGEX_TARDE.test(t) ? '#c2410c' : '#334155')};`;
+                    dir.appendChild(tag);
+                });
+
+                row.appendChild(esq);
+                row.appendChild(dir);
+                return row;
+            }
+
+            if (modoAgrupamentoLista === 'POR_TURMA') {
+                const porTurma = new Map();
+                filtrados.forEach(al => {
+                    (al.turmas.length > 0 ? al.turmas : ['Geral']).forEach(t => {
+                        if (!porTurma.has(t)) porTurma.set(t, []);
+                        porTurma.get(t).push(al);
+                    });
+                });
+                Array.from(porTurma.entries())
+                    .sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'))
+                    .forEach(([turmaCod, alunosT]) => {
+                        const secT = document.createElement('div');
+                        secT.style.cssText = 'display:flex; flex-direction:column; gap:4px; margin-bottom:6px;';
+                        const cabT = document.createElement('div');
+                        cabT.style.cssText = 'font-size:11.5px; font-weight:800; font-family:monospace; color:#1e3a8a; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:4px 9px; display:flex; justify-content:space-between;';
+                        cabT.textContent = `🏫 ${turmaCod} (${alunosT.length} aluno${alunosT.length > 1 ? 's' : ''})`;
+                        secT.appendChild(cabT);
+                        alunosT.forEach((al, idxAl) => secT.appendChild(criarLinhaAluno(al, idxAl + 1)));
+                        listaAlunosEl.appendChild(secT);
+                    });
+            } else {
+                filtrados.forEach((al, idxAl) => {
+                    listaAlunosEl.appendChild(criarLinhaAluno(al, idxAl + 1));
+                });
+            }
+        }
+
+        function renderizarCheckboxesTiposAtiv() {
+            boxTiposAtiv.replaceChildren();
+            if (!configAtual || configAtual.modulos.length === 0) return;
+
+            const lblT = document.createElement('strong');
+            lblT.style.cssText = 'font-size:11px; color:#334155;';
+            lblT.textContent = 'Incluir no gráfico:';
+            boxTiposAtiv.appendChild(lblT);
+
+            configAtual.modulos.forEach(m => {
+                const lb = document.createElement('label');
+                lb.style.cssText = 'display:inline-flex; align-items:center; gap:4px; font-size:11.5px; background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:3px 8px; cursor:pointer;';
+                const chk = document.createElement('input');
+                chk.type = 'checkbox';
+                chk.checked = Boolean(m.selecionado);
+                chk.addEventListener('change', () => {
+                    m.selecionado = chk.checked;
+                });
+                lb.appendChild(chk);
+                lb.appendChild(document.createTextNode(m.rotulo));
+                boxTiposAtiv.appendChild(lb);
+            });
+        }
+
+        async function executarCarregamentoGrafico(forcarConfig = false) {
+            if (!usuarioEstaLogadoNoMoodle(document)) {
+                mostrarBannerDash('erro', '🔒 Sessão não detectada. Faça login na plataforma Demà Digital para usar o Dashboard de Gráficos.');
+                return;
+            }
+            if (!courseIdAtual) {
+                mostrarBannerDash('aviso', 'ℹ️ Abra um Encontro no Moodle (ou selecione um Encontro no topo) para carregar o Gráfico de Análise de Acessos.');
+                return;
+            }
+
+            if (ctrlAbortDash) ctrlAbortDash.abort();
+            ctrlAbortDash = new AbortController();
+            const sinal = ctrlAbortDash.signal;
+
+            btnRecarregarDados.disabled = true;
+            btnRecarregarDados.textContent = '⏳ Carregando...';
+            mostrarBannerDash('info', '⏳ Acessando "Acessos aos recursos/atividades" no Moodle e consolidando todas as turmas...');
+
+            try {
+                if (forcarConfig || !configAtual || configAtual.courseId !== Number(courseIdAtual)) {
+                    configAtual = await carregarConfiguracaoGraficoAnalise(courseIdAtual, sinal);
+                    inputDataInicioDash.value = configAtual.dataInicioPadrao;
+                    renderizarCheckboxesTiposAtiv();
+                }
+
+                const selecionados = configAtual.modulos.filter(m => m.selecionado);
+                if (selecionados.length === 0) {
+                    mostrarBannerDash('aviso', '⚠️ Selecione pelo menos 1 tipo de atividade em "⚙️ Tipos de Atividade" e clique em "🔄 Atualizar Gráfico".');
+                    return;
+                }
+
+                dadosAtuais = await buscarDadosGraficoAnalise(courseIdAtual, {
+                    modulosSelecionados: selecionados,
+                    dataInicio: inputDataInicioDash.value || configAtual.dataInicioPadrao,
+                    incluirOcultos: chkOcultosDash.checked
+                }, sinal);
+
+                turmasDesmarcadasManualmente.clear();
+                atividadeSelecionadaIdx = null;
+                subDash.textContent = `📚 ${dadosAtuais.tituloCurso} • ${dadosAtuais.grupos.length} turma(s) no encontro • Atualizado às ${dadosAtuais.carregadoEm}`;
+                linkGraficoOriginal.href = dadosAtuais.urlGraph;
+                linkGraficoOriginal.style.display = 'inline-block';
+
+                // Se no turno selecionado (Manhã) o tutor não tiver turmas mas tiver na Tarde, alterna automaticamente para Tarde
+                const ctxCheck = obterGruposFiltradosDash();
+                if (turnoAtivoDash === 'M' && ctxCheck.gruposManha.length === 0 && ctxCheck.gruposTarde.length > 0) {
+                    turnoAtivoDash = 'V';
+                }
+
+                mostrarBannerDash('', '');
+                renderizarDashboardCompleto();
+            } catch (err) {
+                if (sinal.aborted) return;
+                if (err && err.message === 'LOGIN_REQUIRED') {
+                    mostrarBannerDash('erro', '🔒 Você precisa estar logado na plataforma Demà Digital para carregar o Gráfico de Análise.');
+                } else {
+                    mostrarBannerDash('erro', `❌ Não foi possível carregar os dados do Gráfico de Análise: ${err.message || err}`);
+                }
+            } finally {
+                btnRecarregarDados.disabled = false;
+                btnRecarregarDados.textContent = '🔄 Atualizar Gráfico';
+            }
+        }
+
+        // Eventos dos controles do Dashboard
+        selectEncontroDash.addEventListener('change', () => {
+            const val = parseInt(selectEncontroDash.value, 10);
+            if (val > 1) {
+                courseIdAtual = val;
+                executarCarregamentoGrafico(true);
+            }
+        });
+        btnRecarregarDados.addEventListener('click', () => executarCarregamentoGrafico(false));
+        selectTutorDash.addEventListener('change', () => {
+            tutorAtivoDash = selectTutorDash.value;
+            turmasDesmarcadasManualmente.clear();
+            renderizarDashboardCompleto();
+        });
+        btnTurnoM.addEventListener('click', () => {
+            turnoAtivoDash = 'M';
+            turmasDesmarcadasManualmente.clear();
+            renderizarDashboardCompleto();
+        });
+        btnTurnoV.addEventListener('click', () => {
+            turnoAtivoDash = 'V';
+            turmasDesmarcadasManualmente.clear();
+            renderizarDashboardCompleto();
+        });
+        btnTurnoAmbos.addEventListener('click', () => {
+            turnoAtivoDash = 'TODOS';
+            turmasDesmarcadasManualmente.clear();
+            renderizarDashboardCompleto();
+        });
+        selectDiaDash.addEventListener('change', () => {
+            diaFiltroDash = selectDiaDash.value;
+            turmasDesmarcadasManualmente.clear();
+            renderizarDashboardCompleto();
+        });
+        btnAbaSemAcesso.addEventListener('click', () => {
+            abaDetalheAtiva = 'SEM_ACESSO';
+            renderizarDashboardCompleto();
+        });
+        btnAbaComAcesso.addEventListener('click', () => {
+            abaDetalheAtiva = 'ACESSO';
+            renderizarDashboardCompleto();
+        });
+        btnAbaMatriz.addEventListener('click', () => {
+            abaDetalheAtiva = 'MATRIZ_ALUNOS';
+            renderizarDashboardCompleto();
+        });
+        btnAlternarAgrup.addEventListener('click', () => {
+            modoAgrupamentoLista = modoAgrupamentoLista === 'LISTA' ? 'POR_TURMA' : 'LISTA';
+            renderizarDashboardCompleto();
+        });
+        inputBuscaAlunoDash.addEventListener('input', () => {
+            termoBuscaAluno = inputBuscaAlunoDash.value || '';
+            renderizarDashboardCompleto();
+        });
+
+        btnCopiarListaAlunos.addEventListener('click', async () => {
+            if (!dadosAtuais) return;
+            const ctx = obterGruposFiltradosDash();
+            const rotTurno = turnoAtivoDash === 'M' ? 'Manhã' : (turnoAtivoDash === 'V' ? 'Tarde' : 'Manhã + Tarde');
+            const linhas = [];
+
+            if (abaDetalheAtiva === 'MATRIZ_ALUNOS') {
+                const matriz = construirMatrizAlunos(dadosAtuais.atividades, ctx.gruposAtivos).filter(a => a.pendentes.length > 0);
+                if (matriz.length === 0) {
+                    mostrarFeedbackDash('ℹ️ Nenhum aluno com pendência para copiar!', '#0369a1');
+                    return;
+                }
+                linhas.push(`📋 ALUNOS COM ATIVIDADES PENDENTES — ${dadosAtuais.tituloCurso}`);
+                linhas.push(`Tutor: ${tutorAtivoDash} | Turno: ${rotTurno} | Total com pendências: ${matriz.length}`);
+                linhas.push('------------------------------------------------------------');
+                matriz.forEach((al, i) => {
+                    linhas.push(`${i + 1}. ${al.nome} [${al.turmas.join(', ')}] — Falta (${al.pendentes.length}): ${al.pendentes.join(' | ')}`);
+                });
+            } else {
+                const ativObj = dadosAtuais.atividades.find(a => a.idx === atividadeSelecionadaIdx);
+                if (!ativObj) return;
+                const cons = consolidarAlunosDaAtividade(ativObj, ctx.gruposAtivos);
+                const ehSem = abaDetalheAtiva === 'SEM_ACESSO';
+                const lista = ehSem ? cons.naoAcessaram : cons.acessaram;
+                if (lista.length === 0) {
+                    mostrarFeedbackDash('ℹ️ Nenhum aluno nesta lista para copiar!', '#0369a1');
+                    return;
+                }
+                linhas.push(`📋 ${ehSem ? 'NÃO FIZERAM / SEM ACESSO' : 'FIZERAM / ACESSARAM'} — ${ativObj.nome}`);
+                linhas.push(`Encontro: ${dadosAtuais.tituloCurso}`);
+                linhas.push(`Tutor: ${tutorAtivoDash} | Turno: ${rotTurno} | Turmas: ${ctx.gruposAtivos.length} | Alunos: ${lista.length}`);
+                linhas.push('------------------------------------------------------------');
+                lista.forEach((al, i) => {
+                    linhas.push(`${i + 1}. ${al.nome} (${al.turmas.join(', ')})`);
+                });
+            }
+
+            try {
+                await navigator.clipboard.writeText(linhas.join('\n'));
+                mostrarFeedbackDash(`✅ Lista copiada com sucesso (${linhas.length - 3} aluno(s))!`);
+            } catch (e) {
+                mostrarFeedbackDash('❌ Não foi possível copiar automaticamente.', '#dc2626');
+            }
+        });
+
+        btnBaixarCsvDash.addEventListener('click', () => {
+            if (!dadosAtuais) return;
+            const ctx = obterGruposFiltradosDash();
+            const rotTurno = turnoAtivoDash === 'M' ? 'Manha' : (turnoAtivoDash === 'V' ? 'Tarde' : 'Ambos');
+            const escCsv = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+
+            const cab = ['Encontro', 'Tutor', 'Turno', 'Turma', 'Atividade', 'Status', 'Aluno', 'ID Moodle'].join(';');
+            const rowsCsv = [];
+
+            const ativAlvos = abaDetalheAtiva === 'MATRIZ_ALUNOS'
+                ? dadosAtuais.atividades
+                : dadosAtuais.atividades.filter(a => a.idx === atividadeSelecionadaIdx);
+
+            ativAlvos.forEach(ativ => {
+                const cons = consolidarAlunosDaAtividade(ativ, ctx.gruposAtivos);
+                if (abaDetalheAtiva !== 'ACESSO') {
+                    cons.naoAcessaram.forEach(al => {
+                        rowsCsv.push([
+                            escCsv(dadosAtuais.tituloCurso),
+                            escCsv(tutorAtivoDash),
+                            escCsv(rotTurno),
+                            escCsv(al.turmas.join(' | ')),
+                            escCsv(ativ.nome),
+                            escCsv('NAO FEZ / SEM ACESSO'),
+                            escCsv(al.nome),
+                            escCsv(al.userId || '')
+                        ].join(';'));
+                    });
+                }
+                if (abaDetalheAtiva !== 'SEM_ACESSO') {
+                    cons.acessaram.forEach(al => {
+                        rowsCsv.push([
+                            escCsv(dadosAtuais.tituloCurso),
+                            escCsv(tutorAtivoDash),
+                            escCsv(rotTurno),
+                            escCsv(al.turmas.join(' | ')),
+                            escCsv(ativ.nome),
+                            escCsv('FEZ / ACESSOU'),
+                            escCsv(al.nome),
+                            escCsv(al.userId || '')
+                        ].join(';'));
+                    });
+                }
+            });
+
+            if (rowsCsv.length === 0) {
+                mostrarFeedbackDash('⚠️ Nenhum dado filtrado para exportar.', '#d97706');
+                return;
+            }
+
+            const csv = '\uFEFF' + [cab, ...rowsCsv].join('\r\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+            const urlB = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = urlB;
+            a.download = `dashboard-acessos-${rotTurno.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(urlB), 1000);
+            mostrarFeedbackDash(`✅ Planilha CSV baixada (${rowsCsv.length} linhas)!`);
+        });
+
+        aoReabrirDashboardGraficos = () => {
+            tutorAtivoDash = getInstrutorAtivo();
+            preencherSelectTutoresDash();
+            turmasDesmarcadasManualmente.clear();
+            const novoCourseId = extrairCourseIdAtualMoodle();
+            if (novoCourseId && novoCourseId !== courseIdAtual) {
+                courseIdAtual = novoCourseId;
+                executarCarregamentoGrafico(true);
+            } else if (dadosAtuais) {
+                renderizarDashboardCompleto();
+            } else {
+                executarCarregamentoGrafico(true);
+            }
+        };
+
+        document.body.appendChild(overlay);
+        executarCarregamentoGrafico(true);
+    }
+
     function iniciarPainel() {
         if (!document.body) return false;
         if (document.getElementById('painel-assistente-dema')) return true;
@@ -3138,6 +4701,16 @@
         titulo.style.cssText = 'color:#001ae6; font-size:13px; flex:1;';
         titulo.textContent = `Assistente Moodle Demà v${VERSAO_EXTENSAO}`;
         header.appendChild(titulo);
+
+        const btnDashboardTopo = document.createElement('button');
+        btnDashboardTopo.type = 'button';
+        btnDashboardTopo.title = 'Abrir Dashboard de Gráficos (Acessos aos Recursos/Atividades — requer login)';
+        btnDashboardTopo.textContent = '📊';
+        btnDashboardTopo.style.cssText = 'background:#e8eaf6; border:1px solid #9fa8da; border-radius:4px; cursor:pointer; font-size:11px; padding:2px 5px; color:#001ae6; font-weight:bold;';
+        btnDashboardTopo.addEventListener('click', () => {
+            abrirDashboardGraficoAnalise((tipo, tit, det) => atualizarStatus(tipo, tit, det));
+        });
+        header.appendChild(btnDashboardTopo);
 
         const btnAuditorTopo = document.createElement('button');
         btnAuditorTopo.type = 'button';
@@ -4203,19 +5776,19 @@
 
         const btnGraficoAnalise = document.createElement('button');
         btnGraficoAnalise.type = 'button';
-        btnGraficoAnalise.innerText = '📊 Gráfico';
+        btnGraficoAnalise.innerText = '📊 Gráficos';
+        btnGraficoAnalise.title = 'Abrir Dashboard do Gráfico de Análise (Acessos aos recursos/atividades por Tutor e Turno — requer login)';
         btnGraficoAnalise.style.cssText = 'flex:1; background:#e8eaf6; color:#001ae6; border:1px solid #9fa8da; padding:6px 4px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:10.5px; text-align:center;';
         btnGraficoAnalise.addEventListener('click', () => {
-            const aberto = boxGraficoAnalise.style.display !== 'none';
-            if (aberto) {
-                boxGraficoAnalise.style.display = 'none';
-            } else {
-                boxNovoTutor.style.display = 'none';
-                boxEditorTurmas.style.display = 'none';
-                renderizarGraficoAnalise();
-                boxGraficoAnalise.style.display = 'flex';
-                atualizarStatus('sucesso', '📊 Análise Atualizada', 'Gráfico gerado com dados da sala e da equipe.');
+            if (!usuarioEstaLogadoNoMoodle(document)) {
+                atualizarStatus('erro', '🔒 Login Necessário', 'Faça login na plataforma Demà Digital para abrir o Dashboard de Gráficos.');
+                return;
             }
+            boxNovoTutor.style.display = 'none';
+            boxEditorTurmas.style.display = 'none';
+            boxGraficoAnalise.style.display = 'none';
+            abrirDashboardGraficoAnalise((tipo, tit, det) => atualizarStatus(tipo, tit, det));
+            atualizarStatus('sucesso', '📊 Dashboard Aberto', 'Consolidando acessos às atividades por Tutor e Turno (Manhã/Tarde).');
         });
 
         linhaFerramentas.appendChild(btnAbrirNovoTutor);
