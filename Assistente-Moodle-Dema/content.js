@@ -538,6 +538,11 @@
         return 2;
     }
 
+    function formatarDataLocalYYYYMMDD(dataObj = new Date()) {
+        const dt = (dataObj instanceof Date && !Number.isNaN(dataObj.getTime())) ? dataObj : new Date();
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    }
+
     let aoAlterarPreferenciasManuais = null;
 
     function marcarPrefsAlteradas() {
@@ -3002,7 +3007,7 @@
             const urlBlob = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = urlBlob;
-            const hjStr = new Date().toISOString().slice(0, 10);
+            const hjStr = formatarDataLocalYYYYMMDD();
             a.download = `auditoria-modelo-panda-${hjStr}.csv`;
             document.body.appendChild(a);
             a.click();
@@ -5079,7 +5084,7 @@
             const urlB = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = urlB;
-            a.download = `nao-fizeram-${rotTurno.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+            a.download = `nao-fizeram-${rotTurno.toLowerCase()}-${formatarDataLocalYYYYMMDD()}.csv`;
             document.body.appendChild(a);
             a.click();
             a.remove();
@@ -5238,11 +5243,16 @@
         // Restaura imediatamente o último estado (minimizado ou expandido) escolhido pelo usuário
         aplicarEstadoMinimizacao(obterEstadoPainelMinimizado());
 
+        let aoExpandirPainel = null;
+
         btnMin.addEventListener('click', () => {
             const novoMinimizado = corpo.style.display !== 'none';
             aplicarEstadoMinimizacao(novoMinimizado);
             salvarEstadoPainelMinimizado(novoMinimizado);
             marcarPrefsAlteradas();
+            if (!novoMinimizado && typeof aoExpandirPainel === 'function') {
+                aoExpandirPainel();
+            }
         });
 
         window.addEventListener('storage', (ev) => {
@@ -6287,23 +6297,73 @@
             return { ano, mes, dia, obj };
         }
 
-        const hj = new Date();
-        let dataPainelISO = `${hj.getFullYear()}-${String(hj.getMonth() + 1).padStart(2, '0')}-${String(hj.getDate()).padStart(2, '0')}`;
+        let dataHojeAutoISO = formatarDataLocalYYYYMMDD();
+        let dataPainelISO = dataHojeAutoISO;
+        let dataPainelEditadaManualmente = false;
         const inputsDataPainel = [];
+
+        function sincronizarDataPainelComHoje(forcar = false) {
+            const hojeISO = formatarDataLocalYYYYMMDD();
+            const virouDia = hojeISO !== dataHojeAutoISO;
+            const precisaAlinhar = Boolean(forcar || virouDia || !dataPainelEditadaManualmente || !dataPainelISO);
+            if (!precisaAlinhar) return false;
+
+            const valorAnterior = dataPainelISO;
+            dataHojeAutoISO = hojeISO;
+            dataPainelISO = hojeISO;
+            dataPainelEditadaManualmente = false;
+
+            let inputDivergia = false;
+            inputsDataPainel.forEach(outro => {
+                if (outro.value !== hojeISO) {
+                    outro.value = hojeISO;
+                    inputDivergia = true;
+                }
+            });
+
+            if (valorAnterior !== hojeISO || inputDivergia) {
+                const dt = obterDataDoPainel();
+                const codDia = obterCodigoDiaDeData(dt.obj);
+                if (!operacaoEmAndamento && virouDia) {
+                    atualizarStatus(
+                        'pronto',
+                        `📅 Data Atualizada: ${String(dt.dia).padStart(2, '0')}/${String(dt.mes).padStart(2, '0')}/${dt.ano}`,
+                        `Alinhada automaticamente com hoje: ${NOMES_DIAS[codDia] || '2ª Feira'} (+ .0M/.0V).`
+                    );
+                }
+                return true;
+            }
+            return false;
+        }
+
+        aoExpandirPainel = () => sincronizarDataPainelComHoje(false);
 
         function criarInputDataPainel() {
             const inp = document.createElement('input');
             inp.type = 'date';
+            inp.autocomplete = 'off';
             inp.value = dataPainelISO;
+            inp.title = 'Alinhada automaticamente com a data de hoje (altere se precisar usar outra data)';
             inp.style.cssText = 'padding:6px 4px; border:1px solid #1565c0; border-radius:6px; font-size:11.5px; font-weight:bold; color:#1565c0; width:115px;';
-            inp.addEventListener('change', () => {
-                dataPainelISO = inp.value || '';
-                inputsDataPainel.forEach(outro => {
-                    if (outro !== inp) outro.value = dataPainelISO;
-                });
+            inp.addEventListener('change', (ev) => {
+                const hojeISO = formatarDataLocalYYYYMMDD();
+                const val = inp.value || '';
+                if (!val) {
+                    dataHojeAutoISO = hojeISO;
+                    dataPainelISO = hojeISO;
+                    dataPainelEditadaManualmente = false;
+                    inputsDataPainel.forEach(outro => { outro.value = hojeISO; });
+                } else {
+                    dataPainelISO = val;
+                    dataPainelEditadaManualmente = Boolean(ev && ev.isTrusted && val !== hojeISO);
+                    if (val === hojeISO) dataHojeAutoISO = hojeISO;
+                    inputsDataPainel.forEach(outro => {
+                        if (outro !== inp) outro.value = dataPainelISO;
+                    });
+                }
                 const dt = obterDataDoPainel();
                 const codDia = obterCodigoDiaDeData(dt.obj);
-                atualizarStatus('pronto', `📅 Data: ${dt.dia}/${dt.mes}/${dt.ano}`, `Dia de referência: ${NOMES_DIAS[codDia] || '2ª Feira'} (+ .0M/.0V).`);
+                atualizarStatus('pronto', `📅 Data: ${String(dt.dia).padStart(2, '0')}/${String(dt.mes).padStart(2, '0')}/${dt.ano}`, `Dia de referência: ${NOMES_DIAS[codDia] || '2ª Feira'} (+ .0M/.0V).`);
             });
             inputsDataPainel.push(inp);
             return inp;
@@ -6320,6 +6380,19 @@
             const agora = new Date();
             return { ano: agora.getFullYear(), mes: agora.getMonth() + 1, dia: agora.getDate(), obj: agora };
         }
+
+        window.addEventListener('focus', () => sincronizarDataPainelComHoje(false));
+        window.addEventListener('pageshow', (ev) => sincronizarDataPainelComHoje(Boolean(ev && ev.persisted)));
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) sincronizarDataPainelComHoje(false);
+        });
+        const timerAlinhamentoData = setInterval(() => {
+            if (!painel.isConnected) {
+                clearInterval(timerAlinhamentoData);
+                return;
+            }
+            sincronizarDataPainelComHoje(false);
+        }, 60000);
 
         const botoesAcao = [];
         let operacaoEmAndamento = false;
@@ -6394,6 +6467,7 @@
 
             async function acionarParticipantes(regexTurno, nomeTurno) {
                 const t0 = performance.now();
+                sincronizarDataPainelComHoje(false);
                 const dtPainel = obterDataDoPainel();
                 const codigoDiaAlvo = obterCodigoDiaDeData(dtPainel.obj);
 
@@ -7034,6 +7108,7 @@
                 }
 
                 const t0 = performance.now();
+                sincronizarDataPainelComHoje(false);
                 const dtPainel = obterDataDoPainel();
                 const codigoDiaPainel = obterCodigoDiaDeData(dtPainel.obj);
 
@@ -7095,6 +7170,7 @@
                 fecharBarraLateralEsquerdaMoodle(true);
                 await expandirSecaoRestricoesSeFechada();
                 const t0 = performance.now();
+                sincronizarDataPainelComHoje(false);
                 const partes = (inputDateRestr.value || '').split('-');
                 const anoNum = parseInt(partes[0], 10);
                 const mesNum = parseInt(partes[1], 10);

@@ -53,8 +53,41 @@
 
     elLinkSharepoint.href = cfg.URL_SHAREPOINT_BASE;
 
-    const hj = new Date();
-    inputDataPub.value = `${hj.getFullYear()}-${String(hj.getMonth() + 1).padStart(2, '0')}-${String(hj.getDate()).padStart(2, '0')}`;
+    function formatarDataHojeAdmin() {
+        const agora = new Date();
+        return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
+    }
+
+    let dataHojeAutoAdmin = formatarDataHojeAdmin();
+    let dataEditadaManualAdmin = false;
+    inputDataPub.autocomplete = 'off';
+    inputDataPub.value = dataHojeAutoAdmin;
+
+    inputDataPub.addEventListener('change', (ev) => {
+        const hoje = formatarDataHojeAdmin();
+        if (!inputDataPub.value) {
+            dataHojeAutoAdmin = hoje;
+            inputDataPub.value = hoje;
+            dataEditadaManualAdmin = false;
+        } else {
+            dataEditadaManualAdmin = (ev && ev.isTrusted) ? (inputDataPub.value !== hoje) : false;
+        }
+    });
+
+    function sincronizarDataAdminComHoje() {
+        const hoje = formatarDataHojeAdmin();
+        if (hoje !== dataHojeAutoAdmin || (!dataEditadaManualAdmin && inputDataPub.value !== hoje)) {
+            dataHojeAutoAdmin = hoje;
+            dataEditadaManualAdmin = false;
+            inputDataPub.value = hoje;
+        }
+    }
+
+    window.addEventListener('focus', sincronizarDataAdminComHoje);
+    window.addEventListener('pageshow', sincronizarDataAdminComHoje);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) sincronizarDataAdminComHoje();
+    });
 
     let abasImportadas = [];
     let ultimaExtracao = null;
