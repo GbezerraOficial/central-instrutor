@@ -2550,10 +2550,9 @@
                 else if (mVimeo) urlEmbed = `https://player.vimeo.com/video/${mVimeo[1]}`;
 
                 const ifr = document.createElement('iframe');
-                ifr.src = urlEmbed;
-                ifr.style.cssText = 'width:100%; height:100%; border:none;';
                 ifr.setAttribute('allow', 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture; fullscreen');
-                ifr.setAttribute('allowfullscreen', 'true');
+                ifr.style.cssText = 'width:100%; height:100%; border:none;';
+                ifr.src = urlEmbed;
                 containerIframePreview.appendChild(ifr);
             }
             boxPlayerPreview.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
