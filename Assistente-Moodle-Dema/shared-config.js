@@ -2,7 +2,7 @@
     'use strict';
 
     const VERSAO_EXTENSAO = '5.1';
-    const VERSAO_BANCO_BASE = '4.6';
+    const VERSAO_BANCO_BASE = '4.6.2';
     const REPO_OWNER = 'GbezerraOficial';
     const REPO_NAME = 'central-instrutor';
     const REPO_BRANCH = 'main';
@@ -408,7 +408,7 @@
         "Nibson": ["Fernanda", "Guilherme"],
         "Cleonice": ["Marla", "Kleyton", "Nibson"],
         "Fernanda": ["Guilherme", "Glaucineia", "Marla"],
-        "Glaucineia": ["Luciana", "Kleyton", "Marla", "Fernanda", "Guilherme"],
+        "Glaucineia": ["Luciana", "Kleyton", "Cleonice", "Marla", "Fernanda", "Guilherme"],
         "Guilherme": ["Marla", "Glaucineia", "Luciana", "Kleyton"],
         "Marla": ["Glaucineia", "Luciana"]
     };

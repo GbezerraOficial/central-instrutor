@@ -1,6 +1,6 @@
 {
-  "versao": "4.6.1",
-  "atualizado_em": "2026-11-23",
+  "versao": "4.6.2",
+  "atualizado_em": "2026-12-01",
   "instrutores": {
     "Cleonice": [
       "3872.APC02.2M.100",
@@ -450,6 +450,7 @@
     "Glaucineia": [
       "Luciana",
       "Kleyton",
+      "Cleonice",
       "Marla",
       "Fernanda",
       "Guilherme"

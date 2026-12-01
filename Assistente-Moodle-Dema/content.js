@@ -2,7 +2,7 @@
     'use strict';
 
     const VERSAO_EXTENSAO = '5.1';
-    const VERSAO_BANCO_TURMAS = '4.6';
+    const VERSAO_BANCO_TURMAS = '4.6.2';
     const LIMITE_TUTORES_PERS = 80;
     const LIMITE_TURMAS_LISTA = 2000;
     const LIMITE_MODULOS = 40;
@@ -133,7 +133,7 @@
         "Nibson": ["Fernanda", "Guilherme"],
         "Cleonice": ["Marla", "Kleyton", "Nibson"],
         "Fernanda": ["Guilherme", "Glaucineia", "Marla"],
-        "Glaucineia": ["Luciana", "Kleyton", "Marla", "Fernanda", "Guilherme"],
+        "Glaucineia": ["Luciana", "Kleyton", "Cleonice", "Marla", "Fernanda", "Guilherme"],
         "Guilherme": ["Marla", "Glaucineia", "Luciana", "Kleyton"],
         "Marla": ["Glaucineia", "Luciana"]
     }));
