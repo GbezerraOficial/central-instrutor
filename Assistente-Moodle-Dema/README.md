@@ -1,4 +1,4 @@
-# 🎓 Assistente Moodle Demà — Equipe Bojador (v5.3)
+# 🎓 Assistente Moodle Demà — Equipe Bojador (v5.13)
 
 Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegadores baseados em Chromium) desenvolvida para automatizar a rotina pedagógica dos instrutores e tutores da **Unidade Bojador** na plataforma **Moodle Demà Digital** (`demadigital.renapsi.org.br`).
 
@@ -17,6 +17,8 @@ Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegad
    - [4.5. Gráfico de Análise Automático](#45-gráfico-de-análise-automático)
    - [4.6. Painel Admin: Importação do SharePoint (.xlsx) e Publicação no GitHub](#46-painel-admin-importação-do-sharepoint-xlsx-e-publicação-no-github)
    - [4.7. Auditor Automático de Vídeos Panda (Bloco "Pé na Estrada")](#47-auditor-automático-de-vídeos-panda-bloco-pé-na-estrada)
+   - [4.8. Prazos e Bloqueio/Desbloqueio de Fóruns por Turno](#48-prazos-e-bloqueiodesbloqueio-de-fóruns-por-turno)
+   - [4.9. Lançamento de Conteúdo Realizado no Portal do Professor](#49-lançamento-de-conteúdo-realizado-no-portal-do-professor)
 5. [Fluxo Técnico Interno (Por Dentro do Código)](#-5-fluxo-técnico-interno-por-dentro-do-código)
 6. [Segurança e Privacidade (LGPD)](#-6-segurança-e-privacidade-lgpd)
 
@@ -24,7 +26,7 @@ Extensão de navegador (Manifest V3 para Google Chrome, Microsoft Edge e navegad
 
 ## 🚀 1. Visão Geral e Principais Funcionalidades
 
-O **Assistente Moodle Demà v5.3** elimina o trabalho manual repetitivo de marcar dezenas de checkboxes de alunos ou configurar dezenas de caixas de grupos e datas nas atividades do Moodle:
+O **Assistente Moodle Demà v5.13** elimina o trabalho manual repetitivo de marcar dezenas de checkboxes de alunos ou configurar dezenas de caixas de grupos e datas nas atividades do Moodle:
 
 - **Dashboard de Gráficos de Análise (Acessos aos Recursos/Atividades)**: Ao clicar em **`📊 Gráficos`** (requer login ativo na plataforma), acessa automaticamente os dados de *Acessos aos recursos/atividades* (`block_analytics_graphs`) e consolida **todas as turmas do Tutor de uma só vez** separadas por **☀️ Manhã** e **🌇 Tarde**, exibindo todos os alunos que **não fizeram** cada atividade (ex.: *Fórum de Abertura*, *Tarefa*, *Questionário*), além de matriz geral de pendências, cópia rápida e exportação `.CSV`.
 
@@ -41,7 +43,6 @@ O **Assistente Moodle Demà v5.3** elimina o trabalho manual repetitivo de marca
 - **Sistema de Deltas para Edições Manuais**: Caso um tutor adicione ou remova uma turma manualmente no painel lateral, essa modificação é salva como um *delta* (`adicionadas` / `removidas`) e preservada mesmo quando a base da nuvem recebe atualizações.
 - **Painel Admin com Leitor `.xlsx` Nativo**: Permite arrastar a planilha `.xlsx` ou `.csv` baixada do SharePoint diretamente no navegador (100% offline/client-side), visualizar as diferenças (*diff*) e publicar a nova versão do `turmas.json` no GitHub com 1 clique.
 - **Auditor Automático de Vídeos Panda (Bloco "Pé na Estrada")**: Percorre automaticamente em segundo plano o caminho `Hall Principal ➔ Módulo / Arco / Olimpismo ➔ Tema do Encontro ➔ Bloco Pé na Estrada`, identifica se o vídeo já está na versão **Panda Video** (`✅ Com Panda`), se ainda está em outro player (`⚠️ Sem Panda: YouTube, Vimeo, Drive, MP4`), ou se o bloco está sem vídeo (`❌ Sem Vídeo`), permite **assistir/validar o vídeo direto na tela do auditor** sem navegar pelo caminho longo e exporta a lista completa em `.CSV`/Excel ou texto pronto.
-
 ---
 
 ## 📂 2. Arquitetura e Estrutura de Arquivos
@@ -53,6 +54,8 @@ Assistente-Moodle-Dema-v5.0/
 ├── background.js       # Service Worker: cache e sincronização automática com o GitHub
 ├── bridge.js               # Ponte segura (ISOLATED <-> MAIN world) via window.postMessage
 ├── content.js              # Motor principal injetado no Moodle (UI flutuante + automação DOM/YUI)
+├── portal-planos.js        # Tela de lançamento de "Conteúdo Realizado" em todas as turmas do tutor (API do Portal)
+├── portal-professor.js     # Painel do Portal do Professor (faltas + atalho para a tela de planos)
 ├── assistente-dema.user.js # Instalador Userscript (Tampermonkey/Violentmonkey) c/ auto-update via GitHub
 ├── popup.html          # Interface do popup da extensão na barra do navegador
 ├── popup.js            # Lógica de status da sincronização e atalho para o Painel Admin
@@ -72,6 +75,8 @@ Assistente-Moodle-Dema-v5.0/
 | `background.js` | Service Worker | Busca `turmas.json` no GitHub com timeout de 5s, gerencia cache em `chrome.storage.local` (TTL automático de 3 min, cooldown manual de 8s) e valida integridade/versão. |
 | `bridge.js` | Content Script (`ISOLATED`) | Faz a ponte entre `chrome.storage.local` / `chrome.runtime` e o script principal da página usando eventos `window.postMessage` verificados por origem. |
 | `content.js` | Content Script (`MAIN`) | Roda diretamente no contexto da página do Moodle para acessar `window.M` (Moodle Core Availability) e `window.Y` (YUI), renderiza o painel flutuante e executa as automações. |
+| `portal-professor.js` | Content Script | Painel do Portal do Professor: fila de faltas, troca de ambiente, marcação/salvamento de frequência e atalho para a tela de planos. |
+| `portal-planos.js` | Content Script | Tela separada de lançamento de "Conteúdo Realizado": carrega todos os ambientes/turmas do tutor pela API do Portal, verifica pendências e preenche em lote as aulas em branco até hoje. |
 | `popup.html` / `popup.js` | Action Popup | Exibe diagnósticos rápidos (origem da base, versão, data, contagem de tutores/turmas, horário da última checagem) e botões de sincronização e acesso ao Admin. |
 | `admin.html` / `admin.js` | Options Page | Painel completo para importar planilhas `.xlsx`/`.csv`, editar tutores/regras/módulos, visualizar diff e publicar direto no GitHub via Personal Access Token (PAT). |
 | `xlsx-parser.js` | Options Page | Lê arquivos `.xlsx` descompactando o container ZIP via `DecompressionStream('deflate-raw')` e interpretando o XML das planilhas sem bibliotecas externas. |
@@ -222,22 +227,74 @@ Para atualizar a base de turmas de **todos os tutores da equipe** sem precisar e
 
 ---
 
-### 4.7. Auditor Automático de Vídeos Fora do Modelo Panda (Todos os Blocos do Encontro)
-Para auditar um **Módulo específico por vez**, verificando **Encontro por Encontro** em **todos os blocos do encontro** e identificando **somente os vídeos que NÃO estão no modelo Panda**:
+### 4.7. Auditor Automático de Vídeos Panda e Fora do Modelo Panda (Todos os Blocos do Encontro)
+Para auditar um **Módulo específico por vez**, verificando **Encontro por Encontro** em **todos os blocos do encontro**, mostrando **tanto os vídeos que já estão no modelo Panda quanto os que ainda estão fora**:
 
-1. **Descarte Total do que Já é Panda**:
-   - Qualquer vídeo ou player que já esteja no modelo Panda (`pandavideo.com`, `tv.pandavideo.com`, `player-vz-`, `b-vz-`, `b-cdn.net`) é **ignorado e não aparece na listagem**.
+1. **Vídeos Panda também aparecem (com contagem separada)**:
+   - Qualquer vídeo ou player no modelo Panda (`pandavideo.com`, `tv.pandavideo.com`, `player-vz-`, `b-vz-`, `b-cdn.net`) é identificado como **`🐼 Panda`** e listado no encontro, com botão de preview próprio.
+   - Os vídeos fora do Panda continuam em destaque **`⚠️ Fora do Panda`** (`YouTube`, `Vimeo`, `Drive`, `MP4`).
    - Atividades ou seções ocultas para estudantes no Moodle (`Oculto para estudantes`, `.dimmed`, `.ishidden`) também são ignoradas para não acusar vídeos antigos desativados.
 2. **Separação Inteligente entre Vídeo e Áudio**:
    - **Áudios puros são ignorados**: Arquivos `.mp3`, `.wav`, `.ogg`, `.m4a`, `.aac`, `<audio>` e players de áudio do Moodle VideoJS (`type="audio/..."`, `.mediaplugin_mp3`) **não são contados**.
    - **Áudios em formato de vídeo são contados**: Caso um áudio tenha sido exportado/hospedado em formato de vídeo (`.mp4`, `.webm`, `.mov`, `type="video/..."`, YouTube, Vimeo, etc.) e não esteja no modelo Panda, ele é identificado normalmente.
 3. **Varredura de Todos os Blocos dentro do Encontro**:
-   - Ao auditar um encontro (`course/view.php?id=...`), o assistente analisa **todos os blocos/seções/tiles** do encontro (`Contextualização`, `Pé na Estrada`, `Mão na Massa`, `Desafio`, etc.) e identifica em **qual bloco** cada vídeo fora do Panda está:
-     `▶️ Vídeo Sem Panda 1: [Nome do Bloco] — ⚠️ Vimeo`
-     `▶️ Vídeo Sem Panda 2: [Nome do Bloco] — ⚠️ YouTube`
-4. **Exporte as Anotações dos Encontros "Sem Panda"**:
-   - Ao concluir a auditoria do módulo, a tabela filtra automaticamente para **`⚠️ Somente Com Vídeo Fora do Panda`**, exibindo apenas os encontros que possuem pendências.
-   - Clique em **`📋 Copiar Lista dos "Sem Panda"`** ou em **`📊 Baixar Planilha "Sem Panda" (.CSV)`**.
+   - Ao auditar um encontro (`course/view.php?id=...`), o assistente analisa **todos os blocos/seções/tiles** do encontro (`Contextualização`, `Pé na Estrada`, `Mão na Massa`, `Desafio`, etc.) e mostra os vídeos agrupados por situação, indicando o bloco e o player:
+     `🐼 No modelo Panda (3) — 🐼 Panda 1: [Pé na Estrada] — Panda Video`
+     `⚠️ Fora do modelo Panda (2) — ▶️ Fora 1: [Ponto de Partida da Jornada] — ⚠️ Vimeo`
+   - A tabela traz badges com o resumo do encontro (`🐼 3 no Panda` / `⚠️ 2 fora`) e filtros rápidos:
+     **`🐼 Com Vídeo Panda`**, **`✅ 100% Modelo Panda`**, **`⚠️ Não 100% Panda`**, **`⏳ Aguardando`** e **`⚪ Sem Vídeos`**.
+4. **Acompanhamento da auditoria em tempo real**:
+   - Uma faixa fixa no topo do modal mostra **encontro atual, porcentagem, barra, concluídos, falhas, restantes, etapa (seção/tile/atividade) e cronômetro**, mesmo com a tabela rolada.
+   - O encontro em auditoria fica destacado na tabela como **`⏳ Auditando agora...`** e a tabela rola automaticamente até ele.
+5. **Exporte as Anotações dos Encontros**:
+   - Use o filtro **`⚠️ Não 100% Panda`** para exibir somente os encontros que ainda possuem pendências.
+   - Clique em **`📋 Copiar Lista Completa (Panda + Fora)`**, **`📋 Copiar Lista dos "Sem Panda"`** ou em **`📊 Baixar Planilha Completa (.CSV)`** — a planilha contém colunas separadas para vídeos no Panda e vídeos fora do Panda (bloco, player e URL).
+6. **Atualizar Vimeo → Panda automaticamente**:
+   - Quando o vídeo Vimeo tem uma versão Panda mapeada, aparece o botão **`🐼 Atualizar para versão Panda`** ao lado do preview. Ele localiza a atividade no Moodle, troca o iframe Vimeo pelo iframe Panda, salva e recalcula a auditoria.
+   - O botão **`🐼 Atualizar Vimeo → Panda (N)`** aplica todos os vídeos mapeados do módulo de uma vez, com confirmação e progresso.
+   - O botão **`📥 Importar mapa Panda`** aceita um JSON no formato `{ "vimeoId": { "pandaId": "uuid", "titulo": "..." } }` (ou o arquivo `panda_map_especifico_bancario_import.json`) para habilitar novas substituições.
+   - **Atenção:** a troca é definitiva e não há desfazer automático; confira o vídeo antes de salvar.
+   - **Limite:** a troca automática funciona em atividades com formulário padrão e iframe editável (Rótulo, Página etc.). Vídeos no resumo da seção, H5P, Livro ou players sem iframe no editor precisam de ajuste manual.
+
+---
+
+### 4.8. Prazos e Bloqueio/Desbloqueio de Fóruns por Turno
+Na página de um fórum (ou de um encontro com os fóruns de Abertura/Encerramento), o painel exibe as ações de fórum:
+
+1. **⏰ Prazo Manhã (M)** e **⏰ Prazo Tarde (V)**:
+   - Abrem a lista de tópicos sem "Com prazo" já filtrada pelo turno escolhido.
+   - O assistente identifica a turma pelo código M/V presente no título do tópico, no nome do fórum, no nome do curso ou na turma selecionada no filtro de grupos da página.
+   - Ao escolher **Manhã**, somente os tópicos classificados como **M** ficam marcados e recebem `08:00 às 12:00`; ao escolher **Tarde**, somente os **V** ficam marcados e recebem `14:00 às 18:00`.
+   - Tópicos sem código de turma usam o horário de postagem como fallback (postado antes das 13h = Manhã; depois = Tarde).
+   - No pop-up ainda é possível alternar entre **🌐 Todas**, **☀️ Turmas Manhã (M)** e **🌇 Turmas Tarde (V)** e revisar item por item antes de aplicar.
+
+2. **🔒 Bloquear Fóruns** e **🔓 Desbloquear Fóruns**:
+   - Ambos abrem a mesma lista de gerenciamento com todos os tópicos encontrados, mostrando data, fórum, status atual (`🔓 Aberto` / `🔒 Bloqueado`) e a turma em destaque.
+   - Cada tópico exibe **`🏷️ Turma: <código>`** na mesma linha da data, logo após **Hoje/Outro dia**, com o turno (`M — Manhã` / `V — Tarde`). A turma é lida diretamente da **coluna Grupo** de cada tópico no fórum; se ela não estiver disponível, o assistente tenta o código no título, no nome do fórum, no curso ou no filtro de grupos selecionado na página. Quando nada é encontrado, aparece `Turma: não identificada` e o assistente orienta a verificar a coluna Grupo ou selecionar o grupo no topo do fórum.
+   - Um seletor **🏷️ Turma** permite filtrar a lista por turma (ex.: `3872.APC01.4M.101 (M — Manhã)`) ou por **Sem turma identificada**, combinado com os filtros de status/data.
+   - **Bloquear**: os tópicos de outros dias já vêm marcados; os do dia ficam desmarcados para o tutor decidir.
+   - **Desbloquear**: os tópicos bloqueados já vêm marcados.
+   - É possível filtrar por **Todos**, **Abertos**, **Bloqueados**, **Do dia** e **Outros dias**, marcar/desmarcar em lote e executar **🔒 Bloquear selecionados (N)** ou **🔓 Desbloquear selecionados (N)** sem fechar a lista.
+   - Cada ação atualiza o Moodle via `mod_forum_set_lock_state` e reflete imediatamente o novo estado na lista e na página do fórum.
+
+---
+
+### 4.9. Lançamento de Conteúdo Realizado no Portal do Professor
+No painel do Portal do Professor (`portal.rpa.org.br`), o botão **📝 Lançar Conteúdo Realizado (Planos)** abre uma tela separada para lançar o conteúdo realizado em **todas as turmas associadas ao tutor**, inclusive de outros ambientes/estados, sem depender da fila de faltas:
+
+1. **Tela de lançamento**:
+   - Carrega automaticamente, pela API do próprio Portal, somente os ambientes e turmas vinculados ao professor logado (`professorContexts` do token da sessão). O cabeçalho exibe o **nome do tutor logado** (via `getCurrentUser`) para conferência do escopo.
+   - Permite filtrar por ambiente, pesquisar por turma/disciplina e marcar uma, várias ou todas as turmas.
+2. **Período e texto**:
+   - Os campos **De** e **Até** são **totalmente editáveis manualmente** (formato `dd/mm/aaaa`), inclusive durante o carregamento das turmas. O padrão é **01/01 do ano atual até hoje**, permitindo recuperar aulas atrasadas desde o início do ano ou consultar qualquer período. Datas inválidas ou invertidas são bloqueadas com aviso.
+   - O texto de **"Conteúdo Realizado"** é editável, fica salvo no `localStorage` e o padrão é **`Conteúdo Realizado`**.
+3. **Lançamento**:
+   - **Lançar** na linha da turma preenche somente aquela turma; **📝 Lançar em TODAS (N)** processa todas as turmas exibidas no filtro atual (deixe o filtro em **Todos os ambientes** para abranger todas as turmas carregadas); **📝 Lançar nas marcadas (N)** processa somente as turmas selecionadas.
+   - Antes de salvar, a extensão consulta os planos de cada turma e preenche **somente** as aulas com **Conteúdo Realizado** em branco, dentro do período e com data **até hoje**. Aulas futuras e conteúdos já preenchidos são preservados; **Conteúdo previsto** não é alterado.
+   - O botão **🔎 Verificar pendências** mostra quantas aulas em branco existem em cada turma antes do lançamento.
+   - Há barra de progresso, log em tempo real e botão **⏹️ Parar**.
+4. **Frequência/faltas continuam como antes**:
+   - **▶️ Automatizar Turma Selecionada**, **⚡ Marcar Faltas nesta Tela** e **💾 Salvar Frequência** seguem exatamente o fluxo já conhecido. O lançamento de planos é uma ação separada e não altera as marcações de presença.
 
 ---
 

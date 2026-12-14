@@ -91,6 +91,33 @@
             return;
         }
 
+        if (data.canal === 'DEMA_ABRIR_CENTRAL_FALTAS') {
+            try {
+                chrome.runtime.sendMessage({
+                    tipo: 'ABRIR_CENTRAL_FALTAS',
+                    contexto: data.contexto || null
+                }, (resp) => {
+                    if (chrome.runtime.lastError) {
+                        enviarParaPagina('DEMA_CENTRAL_FALTAS_RESPOSTA', {
+                            ok: false,
+                            erro: 'Não foi possível comunicar com o serviço em segundo plano.'
+                        });
+                        return;
+                    }
+                    enviarParaPagina('DEMA_CENTRAL_FALTAS_RESPOSTA', {
+                        ok: Boolean(resp && resp.ok),
+                        erro: resp && resp.erro ? resp.erro : null
+                    });
+                });
+            } catch (e) {
+                enviarParaPagina('DEMA_CENTRAL_FALTAS_RESPOSTA', {
+                    ok: false,
+                    erro: 'Extensão recarregada. Atualize a página.'
+                });
+            }
+            return;
+        }
+
         if (data.canal === 'DEMA_SOLICITAR_SYNC') {
             const agora = Date.now();
             if (agora - ultimoSyncManual < 5000) {

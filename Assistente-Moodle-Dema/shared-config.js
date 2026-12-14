@@ -1,7 +1,7 @@
 (function (root) {
     'use strict';
 
-    const VERSAO_EXTENSAO = '5.3';
+    const VERSAO_EXTENSAO = '5.4';
     const VERSAO_BANCO_BASE = '4.6.2';
     const REPO_OWNER = 'GbezerraOficial';
     const REPO_NAME = 'central-instrutor';
@@ -147,6 +147,20 @@
             }
         }
         return Object.keys(novoMapa).length > 0 ? novoMapa : null;
+    }
+
+    function obterTutoresDaTurma(codTurma, mapaOpcional) {
+        const alvoNorm = normalizarCodigoTurma(codTurma);
+        if (!alvoNorm) return [];
+        const base = mapaOpcional && typeof mapaOpcional === 'object' ? mapaOpcional : INSTRUTORES_PADRAO_BASE;
+        const encontrados = [];
+        for (const tutor of Object.keys(base)) {
+            if (!temChavePropria(base, tutor) || !Array.isArray(base[tutor])) continue;
+            if (base[tutor].some(t => normalizarCodigoTurma(t) === alvoNorm)) {
+                encontrados.push(tutor);
+            }
+        }
+        return encontrados;
     }
 
     function sanitizarResumoModulos(arr) {
@@ -439,6 +453,7 @@
         mapaParaObjetoSimples,
         nomeInstrutorSeguro,
         normalizarCodigoTurma,
+        obterTutoresDaTurma,
         extrairCodigosDeTexto,
         sanitizarListaTurmas,
         sanitizarMapaInstrutores,

@@ -1,12 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Assistente Moodle Demà - Equipe Bojador",
-  "version": "5.3",
-  "description": "Seleção precisa de participantes (M/V), restrições de acesso (5+ blocos), Dashboard de Gráficos de Análise por Tutor/Turno, auditoria Panda, memória do painel minimizado e sync em nuvem.",
+  "version": "5.13",
+  "description": "Seleção precisa de participantes (M/V), restrições de acesso (5+ blocos), Dashboard de Gráficos de Análise por Tutor/Turno, auditoria Panda, lançamento de conteúdo realizado em todas as turmas do tutor no Portal do Professor, memória do painel minimizado e sync em nuvem.",
   "permissions": ["storage"],
   "host_permissions": [
     "https://raw.githubusercontent.com/*",
-    "https://api.github.com/*"
+    "https://api.github.com/*",
+    "https://calendario.com.br/*",
+    "https://feriados.com.br/*",
+    "https://portal.rpa.org.br/*",
+    "https://redeproaprendiz-my.sharepoint.com/*"
   ],
   "icons": {
     "16": "icon16.png",
@@ -19,7 +23,7 @@
       "48": "icon48.png",
       "128": "icon128.png"
     },
-    "default_title": "Assistente Moodle Demà - Equipe Bojador v5.3",
+    "default_title": "Assistente Moodle Demà - Equipe Bojador v5.13",
     "default_popup": "popup.html"
   },
   "options_page": "admin.html",
@@ -34,9 +38,24 @@
     },
     {
       "matches": ["*://demadigital.renapsi.org.br/*"],
-      "js": ["content.js"],
+      "js": ["panel-drag.js", "content.js"],
       "run_at": "document_idle",
       "world": "MAIN"
+    },
+    {
+      "matches": ["https://portal.rpa.org.br/FrameHTML/web/app/edu/PortalDoProfessor/*"],
+      "js": ["shared-config.js", "faltas-parser.js", "panel-drag.js", "portal-planos.js", "portal-professor.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://feriados.com.br/*"],
+      "js": ["feriados-reader.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://redeproaprendiz-my.sharepoint.com/*"],
+      "js": ["faltas-parser.js", "panel-drag.js", "onedrive-helper.js"],
+      "run_at": "document_idle"
     }
   ]
 }

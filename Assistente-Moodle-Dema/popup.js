@@ -9,6 +9,7 @@
     const elChecagem = document.getElementById('ultima-checagem');
     const elAlerta = document.getElementById('msg-alerta');
     const btnSync = document.getElementById('btn-sync');
+    const btnFaltas = document.getElementById('btn-faltas');
     const btnAdmin = document.getElementById('btn-admin');
 
     function mostrarAlerta(tipo, texto) {
@@ -71,6 +72,15 @@
                 mostrarAlerta('ok', `Base sincronizada com sucesso! (${resp.via || 'github'})`);
             } else {
                 mostrarAlerta('info', (resp && resp.erro) || 'Nenhuma versão mais recente encontrada.');
+            }
+        });
+    });
+
+    btnFaltas.addEventListener('click', () => {
+        chrome.runtime.sendMessage({ tipo: 'ABRIR_CENTRAL_FALTAS' }, () => {
+            if (chrome.runtime.lastError) {
+                const url = chrome.runtime.getURL('faltas.html');
+                chrome.tabs.create({ url });
             }
         });
     });

@@ -3,7 +3,7 @@
     if (window.__DEMA_ASSISTENTE_INICIADO__) return;
     window.__DEMA_ASSISTENTE_INICIADO__ = true;
 
-    const VERSAO_EXTENSAO = '5.3';
+    const VERSAO_EXTENSAO = '5.13';
     const VERSAO_BANCO_TURMAS = '4.6.2';
     const LIMITE_TUTORES_PERS = 80;
     const LIMITE_TURMAS_LISTA = 2000;
@@ -538,6 +538,14 @@
         const diaSem = dataObj.getDay();
         if (diaSem >= 1 && diaSem <= 5) return diaSem + 1;
         return 2;
+    }
+
+    function validarDataCalendarioMoodle(ano, mes, dia) {
+        if (!Number.isInteger(ano) || !Number.isInteger(mes) || !Number.isInteger(dia)) return null;
+        if (ano < 2000 || ano > 2100 || mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+        const obj = new Date(ano, mes - 1, dia);
+        if (obj.getFullYear() !== ano || obj.getMonth() !== mes - 1 || obj.getDate() !== dia) return null;
+        return { ano, mes, dia, obj };
     }
 
     function formatarDataLocalYYYYMMDD(dataObj = new Date()) {
@@ -1854,8 +1862,15 @@
         tituloEncontro,
         nomeModulo,
         docJaCarregado = null,
-        sinalAbort = null
+        sinalAbort = null,
+        onProgresso = null
     }) {
+        const relatar = (mensagem) => {
+            try {
+                if (typeof onProgresso === 'function') onProgresso(mensagem);
+            } catch (e) {}
+        };
+
         let doc = docJaCarregado;
         let urlFinal = urlEncontro;
 
@@ -1867,6 +1882,8 @@
         if (!doc) {
             throw new Error('Não foi possível carregar a página do encontro.');
         }
+
+        relatar('📄 Página do encontro carregada. Lendo seções e blocos...');
 
         const area = obterAreaPrincipalMoodle(doc);
         const courseId = extrairCourseIdDeUrlOuDoc(urlFinal, doc);
@@ -1915,6 +1932,7 @@
             const mId = (secEl.id || '').match(/^section-(\d+)$/i);
             const secNum = secAttr ? parseInt(secAttr, 10) : (mId ? parseInt(mId[1], 10) : idx);
             const nomeBloco = obterTituloProprioDaSecao(secEl) || (secNum === 0 ? 'Introdução / Geral' : `Bloco ${secNum}`);
+            relatar(`📚 Lendo seção ${idx + 1} de ${secoesInline.length}: ${nomeBloco}`);
 
             const vidsNoBloco = extrairVideosDeContainer(secEl, urlFinal, nomeBloco);
             if (vidsNoBloco.length > 0 || secEl.querySelectorAll('li.activity, .activity-item, iframe, video').length > 0) {
@@ -1930,13 +1948,15 @@
         const tiles = Array.from(area.querySelectorAll('li.tile, .tile[data-section]'))
             .filter(el => !elementoEstaOcultoNoMoodle(el) && !(el.parentElement && el.parentElement.closest('li.tile')));
 
-        for (const tileEl of tiles) {
+        for (let idxTile = 0; idxTile < tiles.length; idxTile++) {
+            const tileEl = tiles[idxTile];
             if (sinalAbort && sinalAbort.aborted) break;
             const secAttr = tileEl.getAttribute('data-section') || '';
             const mIdTile = (tileEl.id || '').match(/^tile-(\d+)$/i);
             const secNum = secAttr ? parseInt(secAttr, 10) : (mIdTile ? parseInt(mIdTile[1], 10) : null);
             const trueSectionId = tileEl.getAttribute('data-true-sectionid') || tileEl.getAttribute('data-sectionid') || '';
             const nomeBloco = obterTituloProprioDaSecao(tileEl) || (secNum ? `Bloco ${secNum}` : 'Bloco do Encontro');
+            relatar(`🧩 Lendo bloco Tiles ${idxTile + 1} de ${tiles.length}: ${nomeBloco}`);
 
             if (((secNum && secNum > 0 && !secNumsJaComConteudoInline.has(secNum)) || (!secNum && trueSectionId)) && courseId) {
                 const docTile = await buscarHtmlSecaoFormatTilesAjax(courseId, secNum, sesskey, sinalAbort, {
@@ -1959,9 +1979,13 @@
         }
 
         // 4. Inspeciona sub-atividades (Página, URL, H5P, Livro + capítulos, Lição — ignorando atividades ocultas e PDFs)
+        if (linksAtividadesVideo.length > 0) {
+            relatar(`🔎 Verificando ${linksAtividadesVideo.length} atividade(s) do encontro...`);
+        }
         for (let idxAtiv = 0; idxAtiv < linksAtividadesVideo.length && idxAtiv < 40; idxAtiv++) {
             const linkAtiv = linksAtividadesVideo[idxAtiv];
             if (sinalAbort && sinalAbort.aborted) break;
+            relatar(`🔎 Atividade ${idxAtiv + 1} de ${linksAtividadesVideo.length}: ${linkAtiv.titulo || 'Atividade'}`);
             try {
                 const { doc: docAtiv, urlFinal: uAtiv } = await buscarDocumentoHtmlMoodle(linkAtiv.url, sinalAbort);
                 const rotuloBlocoAtiv = linkAtiv.bloco || linkAtiv.titulo || 'Atividade';
@@ -1982,6 +2006,8 @@
                 }
             } catch (e) {}
         }
+
+        relatar(`📊 Consolidando ${todosVideos.length} vídeo(s) encontrado(s)...`);
 
         const videosSemPanda = todosVideos.filter(v => !v.ehPanda);
         const blocosComPendencia = Array.from(new Set(videosSemPanda.map(v => v.bloco).filter(Boolean)));
@@ -2278,9 +2304,19 @@
             st.textContent = `
                 #dema-modal-auditor-panda .dema-corpo-modal {
                     display: block !important;
+                    flex: 1 1 auto !important;
+                    min-height: 0 !important;
                     overflow-y: auto !important;
                     max-height: calc(92vh - 68px) !important;
                     padding: 16px 18px !important;
+                }
+                #dema-modal-auditor-panda tr.dema-linha-auditando {
+                    background: #dbeafe !important;
+                    box-shadow: inset 3px 0 0 #2563eb;
+                }
+                #dema-modal-auditor-panda tr.dema-linha-auditando td {
+                    border-top-color: #93c5fd !important;
+                    border-bottom-color: #93c5fd !important;
                 }
                 #dema-modal-auditor-panda .dema-corpo-modal > * {
                     margin-bottom: 12px !important;
@@ -2296,7 +2332,7 @@
                     background: #ffffff !important;
                 }
                 #dema-modal-auditor-panda .dema-celula-videos {
-                    max-height: 150px !important;
+                    max-height: 230px !important;
                     overflow-y: auto !important;
                     padding-right: 6px !important;
                 }
@@ -2354,10 +2390,10 @@
         const topoEsq = document.createElement('div');
         const titModal = document.createElement('div');
         titModal.style.cssText = 'font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px;';
-        titModal.textContent = '🐼 Auditor de Vídeos Fora do Modelo Panda (Todos os Blocos do Encontro)';
+        titModal.textContent = '🐼 Auditor de Vídeos Panda e Fora do Modelo Panda (Todos os Blocos do Encontro)';
         const subModal = document.createElement('div');
         subModal.style.cssText = 'font-size:12px; opacity:0.92; margin-top:2px;';
-        subModal.textContent = 'Identifica SOMENTE vídeos que NÃO estão no modelo Panda (ignora vídeos Panda e ignora áudios puros, exceto áudio em formato de vídeo).';
+        subModal.textContent = 'Mostra os vídeos que JÁ estão no modelo Panda e os que ainda estão fora (YouTube, Vimeo, Drive, MP4). Áudios puros são ignorados; áudio em formato de vídeo é contado.';
         topoEsq.appendChild(titModal);
         topoEsq.appendChild(subModal);
 
@@ -2442,11 +2478,6 @@
         const linhaExecucao = document.createElement('div');
         linhaExecucao.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding-top:6px; border-top:1px dashed #cbd5e1;';
 
-        const btnAuditarProximoEncontro = document.createElement('button');
-        btnAuditarProximoEncontro.type = 'button';
-        btnAuditarProximoEncontro.textContent = '⏭️ Auditar Próximo Encontro (1 por 1)';
-        btnAuditarProximoEncontro.style.cssText = 'background:#0284c7; color:#fff; border:none; border-radius:8px; padding:9px 15px; font-size:12.5px; font-weight:700; cursor:pointer;';
-
         const btnAuditarModuloInteiro = document.createElement('button');
         btnAuditarModuloInteiro.type = 'button';
         btnAuditarModuloInteiro.textContent = '🚀 Auditar Todos os Encontros Deste Módulo';
@@ -2457,7 +2488,6 @@
         btnPararAuditoria.textContent = '⏸️ Pausar / Parar';
         btnPararAuditoria.style.cssText = 'display:none; background:#dc2626; color:#fff; border:none; border-radius:8px; padding:9px 14px; font-size:12px; font-weight:700; cursor:pointer;';
 
-        linhaExecucao.appendChild(btnAuditarProximoEncontro);
         linhaExecucao.appendChild(btnAuditarModuloInteiro);
         if (ehPaginaDeEncontroUnico) {
             const btnAuditarEncontroAberto = document.createElement('button');
@@ -2475,18 +2505,151 @@
         linhaExecucao.appendChild(btnPararAuditoria);
         cardEscopo.appendChild(linhaExecucao);
 
+        // PAINEL DE PROGRESSO — fixo no topo do modal, fora da área que rola
         const boxProgressoAuditoria = document.createElement('div');
-        boxProgressoAuditoria.style.cssText = 'display:none; flex-direction:column; gap:5px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:8px 12px;';
+        boxProgressoAuditoria.id = 'dema-progresso-auditoria-panda';
+        boxProgressoAuditoria.setAttribute('role', 'status');
+        boxProgressoAuditoria.setAttribute('aria-live', 'polite');
+        boxProgressoAuditoria.style.cssText = 'display:none; flex:0 0 auto; flex-direction:column; gap:6px; background:#eff6ff; border-top:1px solid #bfdbfe; border-bottom:1px solid #bfdbfe; padding:9px 18px;';
+
+        const linhaTextoProgresso = document.createElement('div');
+        linhaTextoProgresso.style.cssText = 'display:flex; align-items:center; gap:10px;';
+
+        const iconeProgressoAud = document.createElement('span');
+        iconeProgressoAud.textContent = '⏳';
+        iconeProgressoAud.style.cssText = 'font-size:14px; line-height:1;';
+
         const txtProgressoAuditoria = document.createElement('div');
-        txtProgressoAuditoria.style.cssText = 'font-size:12px; font-weight:700; color:#1e3a8a;';
+        txtProgressoAuditoria.style.cssText = 'flex:1; font-size:12px; font-weight:700; color:#1e3a8a; line-height:1.35;';
+
+        const badgeProgressoPct = document.createElement('span');
+        badgeProgressoPct.textContent = '0%';
+        badgeProgressoPct.style.cssText = 'min-width:46px; text-align:right; font-size:12px; font-weight:800; color:#001ae6; font-variant-numeric:tabular-nums;';
+
+        linhaTextoProgresso.appendChild(iconeProgressoAud);
+        linhaTextoProgresso.appendChild(txtProgressoAuditoria);
+        linhaTextoProgresso.appendChild(badgeProgressoPct);
+
         const trilhaProgressoAud = document.createElement('div');
-        trilhaProgressoAud.style.cssText = 'width:100%; height:7px; background:#dbeafe; border-radius:4px; overflow:hidden;';
+        trilhaProgressoAud.style.cssText = 'width:100%; height:8px; background:#dbeafe; border-radius:999px; overflow:hidden;';
         const barraProgressoAud = document.createElement('div');
-        barraProgressoAud.style.cssText = 'width:0%; height:100%; background:#001ae6; transition:width 0.2s ease;';
+        barraProgressoAud.style.cssText = 'width:0%; height:100%; background:linear-gradient(90deg,#001ae6,#2563eb); border-radius:999px; transition:width 0.25s ease;';
+
+        const detalheProgressoAud = document.createElement('div');
+        detalheProgressoAud.style.cssText = 'font-size:11px; color:#475569; line-height:1.4; display:flex; flex-wrap:wrap; gap:4px 12px;';
+
         trilhaProgressoAud.appendChild(barraProgressoAud);
-        boxProgressoAuditoria.appendChild(txtProgressoAuditoria);
+        boxProgressoAuditoria.appendChild(linhaTextoProgresso);
         boxProgressoAuditoria.appendChild(trilhaProgressoAud);
-        cardEscopo.appendChild(boxProgressoAuditoria);
+        boxProgressoAuditoria.appendChild(detalheProgressoAud);
+        janela.insertBefore(boxProgressoAuditoria, corpoModal);
+
+        let progressoAud = { total: 0, concluidos: 0, falhas: 0, inicio: 0, ativo: false, etapa: '' };
+        let timerProgressoAud = null;
+        let chaveEncontroEmAuditoria = null;
+
+        function pararTimerProgresso() {
+            if (timerProgressoAud) {
+                clearInterval(timerProgressoAud);
+                timerProgressoAud = null;
+            }
+        }
+
+        function atualizarDetalheProgresso() {
+            const partes = [];
+            if (progressoAud.total > 0) {
+                const feitos = progressoAud.concluidos + progressoAud.falhas;
+                partes.push(`📚 ${feitos}/${progressoAud.total} encontros`);
+                partes.push(`✅ ${progressoAud.concluidos} concluído(s)`);
+                if (progressoAud.falhas > 0) partes.push(`❌ ${progressoAud.falhas} falha(s)`);
+                partes.push(`⏳ ${Math.max(0, progressoAud.total - feitos)} restante(s)`);
+            }
+            if (progressoAud.etapa) partes.push(progressoAud.etapa);
+            if (progressoAud.inicio > 0) {
+                const seg = Math.floor((Date.now() - progressoAud.inicio) / 1000);
+                partes.push(`⏱ ${String(Math.floor(seg / 60)).padStart(2, '0')}:${String(seg % 60).padStart(2, '0')}`);
+            }
+            detalheProgressoAud.textContent = partes.join('  •  ');
+        }
+
+        function exibirProgressoAuditoria({ mensagem = '', pct = 0, detalhe = null, ativo = true, estado = null } = {}) {
+            const p = Math.max(0, Math.min(100, Number(pct) || 0));
+            const modo = estado || (ativo ? 'ativo' : 'ok');
+            const paleta = {
+                ativo: { fundo: '#eff6ff', texto: '#1e3a8a', icone: '⏳' },
+                ok: { fundo: '#f0fdf4', texto: '#166534', icone: '✅' },
+                erro: { fundo: '#fef2f2', texto: '#991b1b', icone: '❌' },
+                pausa: { fundo: '#fffbeb', texto: '#92400e', icone: '⏸️' }
+            };
+            const cor = paleta[modo] || paleta.ativo;
+            boxProgressoAuditoria.style.display = 'flex';
+            boxProgressoAuditoria.style.background = cor.fundo;
+            iconeProgressoAud.textContent = cor.icone;
+            txtProgressoAuditoria.style.color = cor.texto;
+            txtProgressoAuditoria.textContent = mensagem;
+            badgeProgressoPct.textContent = `${Math.round(p)}%`;
+            barraProgressoAud.style.width = `${p}%`;
+            if (detalhe !== null) detalheProgressoAud.textContent = detalhe;
+            else atualizarDetalheProgresso();
+        }
+
+        function iniciarProgressoAuditoria(total) {
+            pararTimerProgresso();
+            progressoAud = {
+                total: Math.max(0, Number(total) || 0),
+                concluidos: 0,
+                falhas: 0,
+                inicio: Date.now(),
+                ativo: true,
+                etapa: 'Preparando o primeiro encontro...'
+            };
+            timerProgressoAud = setInterval(atualizarDetalheProgresso, 1000);
+            exibirProgressoAuditoria({
+                mensagem: `⏳ Preparando auditoria de ${progressoAud.total} encontro(s)...`,
+                pct: 0,
+                ativo: true
+            });
+        }
+
+        function finalizarProgressoAuditoria(mensagem, pct = 100, estado = 'ok') {
+            progressoAud.ativo = false;
+            progressoAud.etapa = '';
+            pararTimerProgresso();
+            atualizarDetalheProgresso();
+            exibirProgressoAuditoria({ mensagem, pct, ativo: false, estado });
+        }
+
+        function marcarLinhaEmAuditoria(chave) {
+            chaveEncontroEmAuditoria = chave || null;
+            tbody.querySelectorAll('tr[data-chave]').forEach(tr => {
+                const ativo = Boolean(chave) && tr.getAttribute('data-chave') === chave;
+                tr.classList.toggle('dema-linha-auditando', ativo);
+                const pill = tr.querySelector('.dema-pill-status');
+                if (!pill) return;
+                if (ativo) {
+                    if (!pill.dataset.textoOriginal) {
+                        pill.dataset.textoOriginal = pill.textContent;
+                        pill.dataset.bgOriginal = pill.style.background;
+                        pill.dataset.corOriginal = pill.style.color;
+                    }
+                    pill.textContent = '⏳ Auditando agora...';
+                    pill.style.background = '#bfdbfe';
+                    pill.style.color = '#1d4ed8';
+                    const wrapRect = wrapperTabela.getBoundingClientRect();
+                    const trRect = tr.getBoundingClientRect();
+                    if (trRect.top < wrapRect.top + 30 || trRect.bottom > wrapRect.bottom) {
+                        wrapperTabela.scrollTop += (trRect.top - wrapRect.top) - 40;
+                    }
+                } else if (pill.dataset.textoOriginal) {
+                    pill.textContent = pill.dataset.textoOriginal;
+                    pill.style.background = pill.dataset.bgOriginal || '';
+                    pill.style.color = pill.dataset.corOriginal || '';
+                    delete pill.dataset.textoOriginal;
+                    delete pill.dataset.bgOriginal;
+                    delete pill.dataset.corOriginal;
+                }
+            });
+        }
 
         corpoModal.appendChild(cardEscopo);
 
@@ -2522,6 +2685,374 @@
         boxPlayerPreview.appendChild(containerIframePreview);
         corpoModal.appendChild(boxPlayerPreview);
 
+        // =====================================================================
+        // ATUALIZAÇÃO AUTOMÁTICA VIMEO → PANDA (com mapa verificado)
+        // =====================================================================
+        const CHAVE_MAPA_PANDA_VIMEO = 'dema_mapa_panda_vimeo_v1';
+        const MAPA_PANDA_VIMEO_PADRAO = Object.freeze({
+            '760019089': { pandaId: '20070f6f-633a-4f48-a9fb-64bb23c89767', titulo: 'Treino Laboral - Total Pass' },
+            '1067825416': { pandaId: '20070f6f-633a-4f48-a9fb-64bb23c89767', titulo: 'Treino Laboral - Total Pass' },
+            '832277584': { pandaId: '6666d84a-ae8e-4b9b-889c-497587357724', titulo: 'Você sabe o que é o RH 4.0' },
+            '720653841': { pandaId: '75723bfb-0e35-4ea3-b4fc-1b08570aba60', titulo: 'Alongamento de mãos, punhos e antebraços 2 - GL Ginástica Laboral para Escritório' },
+            '746889225': { pandaId: '75723bfb-0e35-4ea3-b4fc-1b08570aba60', titulo: 'Alongamento de mãos, punhos e antebraços 2 - GL Ginástica Laboral para Escritório' },
+            '754896182': { pandaId: '75723bfb-0e35-4ea3-b4fc-1b08570aba60', titulo: 'Alongamento de mãos, punhos e antebraços 2 - GL Ginástica Laboral para Escritório' },
+            '719904794': { pandaId: 'd47cbdb7-41df-481c-9a28-eb37ff1e156c', titulo: 'Yoga Dia 01 Respira e vai! - Pri Leite' },
+            '1060115350': { pandaId: 'f1c4f60b-9784-4354-8f2d-fadcb8d970d7', titulo: 'MEDITAÇÃO GUIADA _ Para Calma e Equilíbrio' },
+            '1075420986': { pandaId: 'eaaf9ab2-dc3e-4b9a-ac0d-16e1cfb17e9f', titulo: 'Pensamento critico como desenvolver' },
+            '833792678': { pandaId: '0bb4aa9d-890f-4a9c-8061-566a995b9e93', titulo: 'A Evolução do Consumidor - NeoAssist' },
+            '757188012': { pandaId: '8daf07c2-5088-424d-aac5-f4515d7baa47', titulo: 'GINÁSTICA AERÓBICA Junior Scaranelo' },
+            '667385349': { pandaId: '4cba8302-1b59-4208-9ebd-b75a6aea8dfa', titulo: 'Desconecte-se Filmes e séries' },
+            '1048669426': { pandaId: 'a6aab28a-6bbf-4953-804e-3c94c3efdc97', titulo: '#28 Como Atender Bem Clientes_ Show de Atendimento ao Cliente - Palestra de Vendas André Ortiz' },
+            '1040399194': { pandaId: '078fa4e5-8b89-4f8b-8004-992d1240714f', titulo: 'Segurança digital é importante!' },
+            '1040401489': { pandaId: '498a9ff9-a7e0-4f71-a799-a4d5e7ef0de9', titulo: 'O QUE É PIX COMO FUNCIONA' },
+            '721475166': { pandaId: '1df9d35d-cdd5-4845-bf9f-838019c8d401', titulo: 'Se liga, consumidor! - Origens do Código de Defesa do Consumidor' },
+            '721475703': { pandaId: 'e1fe82fc-5f55-449d-9083-f08b57f86b0a', titulo: '9 direitos do consumidor que você precisa conhecer para não perder dinheiro! (CDC)' },
+            '758814690': { pandaId: '36d503fd-d4ce-4e27-8119-1ca96274da5b', titulo: 'Frases de atendimento para encantar o cliente' },
+            '758811539': { pandaId: '5a9ffc66-5123-44a2-b09e-db0fd18b845b', titulo: 'Como anda o atendimento ao cliente no Brasil - NeoAssist' },
+            '1057512944': { pandaId: 'f54ba3e5-ae7e-416a-8740-9249bef32be7', titulo: 'Impostos, taxas, contribuições e tributos - o que são e para que servem' }
+        });
+
+        function normalizarMapaPandaVimeo(entradaBruta) {
+            const saida = {};
+            if (!entradaBruta) return saida;
+            let entrada = entradaBruta;
+            if (Array.isArray(entrada)) {
+                const obj = {};
+                entrada.forEach(item => {
+                    if (!item || typeof item !== 'object') return;
+                    const chave = String(item.vimeo_id || item.vimeoId || item.id || '').trim();
+                    if (chave) obj[chave] = item;
+                });
+                entrada = obj;
+            }
+            if (typeof entrada !== 'object' || Array.isArray(entrada)) return saida;
+            Object.keys(entrada).forEach(chave => {
+                const vid = (String(chave).match(/(\d{5,})/) || [])[1];
+                const item = entrada[chave];
+                if (!vid || !item || typeof item !== 'object') return;
+                const pandaId = String(item.pandaId || item.panda_id || item.panda || '').trim().toLowerCase();
+                if (!/^[a-f0-9-]{30,}$/.test(pandaId)) return;
+                saida[vid] = {
+                    pandaId,
+                    titulo: String(item.titulo || item.panda_titulo || item.pandaTitle || item.title || '').trim()
+                };
+            });
+            return saida;
+        }
+
+        function carregarMapaPandaVimeo() {
+            const mapa = {};
+            Object.keys(MAPA_PANDA_VIMEO_PADRAO).forEach(chave => {
+                mapa[chave] = Object.assign({}, MAPA_PANDA_VIMEO_PADRAO[chave]);
+            });
+            try {
+                const extra = normalizarMapaPandaVimeo(JSON.parse(localStorage.getItem(CHAVE_MAPA_PANDA_VIMEO) || '{}'));
+                Object.keys(extra).forEach(chave => {
+                    mapa[chave] = extra[chave];
+                });
+            } catch (e) {}
+            return mapa;
+        }
+
+        let mapaPandaVimeoAtual = carregarMapaPandaVimeo();
+
+        function obterVimeoIdDoVideo(vObj) {
+            const m = String((vObj && vObj.url) || '').match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+            return m ? m[1] : '';
+        }
+
+        function obterMapeamentoPandaDoVideo(vObj) {
+            if (!vObj || vObj.ehPanda) return null;
+            const vid = obterVimeoIdDoVideo(vObj);
+            return vid ? (mapaPandaVimeoAtual[vid] || null) : null;
+        }
+
+        function construirIframePanda(pandaId, iframeAntigo) {
+            const largura = (String(iframeAntigo || '').match(/\bwidth\s*=\s*["']?(\d+)/i) || [])[1] || '550';
+            const altura = (String(iframeAntigo || '').match(/\bheight\s*=\s*["']?(\d+)/i) || [])[1] || '309';
+            const src = `https://player-vz-985fb68b-fc9.tv.pandavideo.com.br/embed/?v=${pandaId}`;
+            return `<iframe id="panda-${pandaId}" src="${src}" style="border:none;" allow="accelerometer;gyroscope;autoplay;encrypted-media;picture-in-picture" allowfullscreen=true width="${largura}" height="${altura}"></iframe>`;
+        }
+
+        function extrairCmIdDoElementoVideo(el) {
+            if (!el) return '';
+            const ativ = el.closest('li.activity, .activity-item, [id^="module-"]');
+            if (ativ) {
+                const comData = ativ.querySelector('[data-cmid]');
+                if (comData) return String(comData.getAttribute('data-cmid') || '').trim();
+                const idMod = String(ativ.id || '').match(/^module-(\d+)/i);
+                if (idMod) return idMod[1];
+                const chk = ativ.querySelector('input[id^="cmCheckbox"], input[data-action="toggleSelectionCm"][data-id]');
+                if (chk) {
+                    return String(chk.getAttribute('data-id') || (String(chk.id).match(/(\d+)$/) || [])[1] || '').trim();
+                }
+            }
+            const paiComData = el.parentElement ? el.parentElement.closest('[data-cmid]') : null;
+            if (paiComData) return String(paiComData.getAttribute('data-cmid') || '').trim();
+            return '';
+        }
+
+        function encontrarVideoVimeoEmDocumento(doc, vimeoId) {
+            if (!doc || !vimeoId) return null;
+            const reId = new RegExp(`vimeo\\.com\\/(?:video\\/)?${vimeoId}(?:[?&"'\\s<]|$)`, 'i');
+            const candidatos = Array.from(doc.querySelectorAll('iframe, embed, object, a[href]'));
+            const el = candidatos.find(item => {
+                const alvo = item.getAttribute('src') || item.getAttribute('data-src') || item.getAttribute('href') || '';
+                return reId.test(alvo);
+            });
+            if (!el) return null;
+            return { elemento: el, cmid: extrairCmIdDoElementoVideo(el) };
+        }
+
+        async function abrirFormularioEdicaoDoCmid(cmid, vimeoId, nomeAtividade) {
+            if (!cmid) return null;
+            const urlEdicao = new URL('/course/modedit.php', window.location.origin);
+            urlEdicao.searchParams.set('update', String(cmid));
+            urlEdicao.searchParams.set('return', '0');
+            const resp = await fetch(urlEdicao.href, { credentials: 'include', cache: 'no-store' });
+            if (!resp.ok) return null;
+            const html = await resp.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const form = doc.querySelector('form#mform1, form.mform');
+            if (!form) return null;
+            const campos = Array.from(form.querySelectorAll('textarea, input[type="text"], input[type="hidden"]'));
+            const reVimeo = new RegExp(`vimeo\\.com\\/(?:video\\/)?${vimeoId}`, 'i');
+            const campo = campos.find(c => reVimeo.test(String(c.value || '')));
+            if (!campo) return null;
+            const modulename = (form.querySelector('input[name="modulename"]') || {}).value || '';
+            return {
+                cmid: String(cmid),
+                editUrl: urlEdicao.href,
+                docEdicao: doc,
+                form,
+                campo,
+                modulename,
+                nomeAtividade: nomeAtividade || ''
+            };
+        }
+
+        async function localizarAtividadeDoVideoNoMoodle(reg, vObj, relatar) {
+            const vimeoId = obterVimeoIdDoVideo(vObj);
+            if (!vimeoId) throw new Error('Este vídeo não é um link Vimeo reconhecido.');
+            const avisar = (msg) => {
+                try {
+                    if (typeof relatar === 'function') relatar(msg);
+                } catch (e) {}
+            };
+
+            avisar('🔎 Abrindo a página do encontro...');
+            const { doc, urlFinal } = await buscarDocumentoHtmlMoodle(reg.urlEncontro);
+            if (!doc) throw new Error('Não foi possível abrir a página do encontro.');
+
+            avisar('🔎 Procurando o vídeo na página...');
+            let achado = encontrarVideoVimeoEmDocumento(doc, vimeoId);
+            if (achado && achado.cmid) {
+                const formInfo = await abrirFormularioEdicaoDoCmid(achado.cmid, vimeoId, reg.encontro);
+                if (formInfo) return formInfo;
+            }
+
+            const area = obterAreaPrincipalMoodle(doc) || doc.body;
+            const courseId = extrairCourseIdDeUrlOuDoc(urlFinal, doc);
+            const contextId = extrairContextIdDeDoc(doc);
+            const sesskey = obterSesskeyMoodle(doc);
+
+            const tiles = Array.from(area.querySelectorAll('li.tile[data-section], .tile[data-section], li.tile[data-true-sectionid], .tile[data-true-sectionid]'))
+                .filter(el => !elementoEstaOcultoNoMoodle(el));
+            for (let i = 0; i < tiles.length; i++) {
+                const tile = tiles[i];
+                const secNum = parseInt(tile.getAttribute('data-section') || '', 10);
+                const trueSectionId = tile.getAttribute('data-true-sectionid') || tile.getAttribute('data-sectionid') || '';
+                if (!courseId || (!Number.isInteger(secNum) && !trueSectionId)) continue;
+                avisar(`🧩 Procurando no bloco ${i + 1} de ${tiles.length}...`);
+                try {
+                    const docSecao = await buscarHtmlSecaoFormatTilesAjax(courseId, Number.isInteger(secNum) ? secNum : null, sesskey, null, {
+                        contextId,
+                        trueSectionId
+                    });
+                    if (!docSecao) continue;
+                    achado = encontrarVideoVimeoEmDocumento(docSecao, vimeoId);
+                    if (achado && achado.cmid) {
+                        const formInfo = await abrirFormularioEdicaoDoCmid(achado.cmid, vimeoId, reg.encontro);
+                        if (formInfo) return formInfo;
+                    }
+                } catch (e) {}
+            }
+
+            avisar('🔎 Procurando em páginas e atividades do encontro...');
+            const linksAtividades = [];
+            const vistos = new Set();
+            area.querySelectorAll('a[href*="/mod/"]').forEach(a => {
+                const href = normalizarUrlMoodle(a.getAttribute('href'), urlFinal);
+                if (!href || vistos.has(href)) return;
+                if (!/\/mod\/[a-z0-9_]+\/view\.php\?/i.test(href)) return;
+                vistos.add(href);
+                linksAtividades.push({ url: href, titulo: (a.textContent || '').trim() });
+            });
+
+            for (let i = 0; i < linksAtividades.length && i < 40; i++) {
+                const link = linksAtividades[i];
+                avisar(`🔎 Atividade ${i + 1} de ${Math.min(linksAtividades.length, 40)}: ${link.titulo || 'atividade'}`);
+                try {
+                    const { doc: docAtiv } = await buscarDocumentoHtmlMoodle(link.url);
+                    if (!docAtiv) continue;
+                    achado = encontrarVideoVimeoEmDocumento(docAtiv, vimeoId);
+                    if (!achado || !achado.cmid) continue;
+                    const formInfo = await abrirFormularioEdicaoDoCmid(achado.cmid, vimeoId, link.titulo || reg.encontro);
+                    if (formInfo) return formInfo;
+                } catch (e) {}
+            }
+
+            throw new Error('Não encontrei uma atividade editável com este vídeo. Ele pode estar no resumo da seção, em um H5P/Livro ou em uma atividade sem formulário padrão.');
+        }
+
+        async function aplicarVersaoPandaNoMoodle(reg, vObj, mapaP, opcoes = {}) {
+            const vimeoId = obterVimeoIdDoVideo(vObj);
+            if (!vimeoId) throw new Error('Vídeo Vimeo inválido.');
+            if (!mapaP || !mapaP.pandaId) throw new Error('Versão Panda não mapeada para este vídeo.');
+
+            const alvo = await localizarAtividadeDoVideoNoMoodle(reg, vObj, opcoes.relatar);
+            const oldHtml = String(alvo.campo.value || '');
+            const reIframe = new RegExp(
+                `<iframe\\b[^>]*\\bsrc\\s*=\\s*(['"])[^'"]*vimeo\\.com\\/(?:video\\/)?${vimeoId}[^'"]*\\1[^>]*>(?:[\\s\\S]*?<\\/iframe>)?`,
+                'ig'
+            );
+            const iframeAntigo = (oldHtml.match(reIframe) || [])[0];
+            if (!iframeAntigo) {
+                throw new Error('O formulário da atividade foi encontrado, mas o iframe Vimeo não está em um campo editável.');
+            }
+            const pandaUrl = `https://player-vz-985fb68b-fc9.tv.pandavideo.com.br/embed/?v=${mapaP.pandaId}`;
+            const iframePanda = construirIframePanda(mapaP.pandaId, iframeAntigo);
+            const novoHtml = oldHtml.replace(reIframe, iframePanda);
+            if (novoHtml === oldHtml) {
+                throw new Error('Não foi possível montar o novo embed Panda.');
+            }
+
+            const formData = new FormData(alvo.form);
+            formData.set(alvo.campo.name, novoHtml);
+            const btnSubmit = Array.from(alvo.form.querySelectorAll('input[type="submit"], button[type="submit"]'))
+                .find(b => b.name && !/cancel/i.test(b.name));
+            if (btnSubmit) formData.append(btnSubmit.name, btnSubmit.value || '1');
+
+            const acaoForm = new URL(alvo.form.getAttribute('action') || '', alvo.editUrl).href;
+            const resp = await fetch(acaoForm, {
+                method: 'POST',
+                body: formData,
+                credentials: 'include',
+                redirect: 'follow'
+            });
+            const textoResp = await resp.text();
+            if (/\/login\//i.test(resp.url || '') || /loginindex_form|id="login"/i.test(textoResp)) {
+                throw new Error('A sessão do Moodle expirou. Entre novamente e repita a operação.');
+            }
+            const voltouParaEdicao = /\/course\/modedit\.php/i.test(resp.url || '');
+            if (!resp.ok || voltouParaEdicao) {
+                let msg = '';
+                const mErro = textoResp.match(/<div[^>]*class="[^"]*(?:alert-danger|error)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+                if (mErro) {
+                    msg = mErro[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+                }
+                throw new Error(msg || 'O Moodle não confirmou o salvamento da atividade (HTTP ' + resp.status + ').');
+            }
+
+            return {
+                pandaId: mapaP.pandaId,
+                pandaUrl,
+                cmid: alvo.cmid,
+                modulename: alvo.modulename,
+                iframePanda
+            };
+        }
+
+        function atualizarRegistroAposTrocaPanda(reg, vObj, resultado) {
+            const alvo = (reg.videos || []).find(v => v === vObj || (v && v.url === vObj.url));
+            if (alvo) {
+                alvo.ehPanda = true;
+                alvo.plataforma = 'Panda Video';
+                alvo.url = resultado.pandaUrl;
+                alvo.videoId = resultado.pandaId;
+                alvo.origemTag = 'iframe';
+            }
+            const novoReg = montarRegistroResultadoAuditoria({
+                modulo: reg.modulo,
+                encontro: reg.encontro,
+                blocoNome: reg.blocoNome,
+                urlEncontro: reg.urlEncontro,
+                urlAtividade: reg.urlAtividade,
+                videos: reg.videos
+            });
+            novoReg.validadoManual = reg.validadoManual;
+            novoReg.observacao = reg.observacao;
+            const pos = registrosAuditoria.findIndex(r => r.chave === reg.chave);
+            if (pos >= 0) registrosAuditoria[pos] = novoReg;
+            else registrosAuditoria.push(novoReg);
+            salvarHistoricoAuditoriaPanda(registrosAuditoria);
+            renderizarFiltrosETabela();
+            return novoReg;
+        }
+
+        async function executarAtualizacaoPandaDoVideo(reg, vObj, mapaP, btn, silencioso = false) {
+            const jaTemEssePanda = (reg.videos || []).some(v => {
+                if (!v || !v.ehPanda) return false;
+                return v.videoId === mapaP.pandaId || String(v.url || '').includes(mapaP.pandaId);
+            });
+            if (jaTemEssePanda) {
+                mostrarFeedbackRapido('ℹ️ Este encontro já tem essa versão Panda.', '#0369a1');
+                if (!silencioso) alert('Este encontro já possui essa mesma versão Panda. A troca não foi repetida.');
+                return false;
+            }
+            const tituloPanda = mapaP.titulo || 'vídeo no modelo Panda';
+            if (!silencioso) {
+                const ok = confirm(
+                    'Substituir no Moodle o vídeo Vimeo por esta versão Panda?\n\n' +
+                    'Encontro: ' + reg.encontro + '\n' +
+                    'Versão Panda: ' + tituloPanda + '\n\n' +
+                    'A atividade será editada e salva automaticamente.'
+                );
+                if (!ok) return false;
+            }
+            const textoAntes = btn ? btn.textContent : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = '⏳ Localizando atividade...';
+            }
+            try {
+                const resultado = await aplicarVersaoPandaNoMoodle(reg, vObj, mapaP, {
+                    relatar: (msg) => {
+                        if (btn) btn.textContent = '⏳ ' + String(msg).replace(/^[^\wÀ-ÿ]+/, '').slice(0, 46);
+                    }
+                });
+                atualizarRegistroAposTrocaPanda(reg, vObj, resultado);
+                mostrarFeedbackRapido(`✅ "${reg.encontro}" atualizado para o modelo Panda!`);
+                return true;
+            } catch (e) {
+                const msg = e && e.message ? e.message : String(e);
+                mostrarFeedbackRapido('❌ ' + msg, '#dc2626');
+                if (!silencioso) alert('Não foi possível atualizar automaticamente:\n\n' + msg);
+                return false;
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = textoAntes;
+                }
+            }
+        }
+
+        function contarAtualizacoesPandaDisponiveis(registros) {
+            let encontros = 0;
+            let videos = 0;
+            (registros || []).forEach(reg => {
+                let tem = false;
+                (reg.videos || []).forEach(v => {
+                    if (obterMapeamentoPandaDoVideo(v)) {
+                        videos++;
+                        tem = true;
+                    }
+                });
+                if (tem) encontros++;
+            });
+            return { encontros, videos };
+        }
+
         function abrirPreviewVideoNoModal(reg, videoObj, idxVideo = 0) {
             containerIframePreview.replaceChildren();
             const urlVid = (videoObj && videoObj.url) ? videoObj.url : (reg ? reg.urlVideoPrincipal : '');
@@ -2530,7 +3061,8 @@
             linkAbrirVideoNovaAba.style.display = 'inline-block';
             const platTxt = (videoObj && videoObj.plataforma) ? videoObj.plataforma : (reg ? reg.plataformas : '');
             const blocoTxt = (videoObj && videoObj.bloco) ? ` [${videoObj.bloco}]` : '';
-            titPlayerPreview.textContent = `🎬 Vídeo Sem Panda ${idxVideo + 1}${blocoTxt} (${platTxt}): [${reg.modulo}] ${reg.encontro}`;
+            const tipoVideo = (videoObj && videoObj.ehPanda) ? 'Vídeo no Panda' : 'Vídeo Fora do Panda';
+            titPlayerPreview.textContent = `🎬 ${tipoVideo} ${idxVideo + 1}${blocoTxt} (${platTxt}): [${reg.modulo}] ${reg.encontro}`;
             boxPlayerPreview.style.display = 'flex';
 
             if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(urlVid)) {
@@ -2568,6 +3100,11 @@
         const grupoExportacao = document.createElement('div');
         grupoExportacao.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; align-items:center;';
 
+        const btnCopiarCompleta = document.createElement('button');
+        btnCopiarCompleta.type = 'button';
+        btnCopiarCompleta.textContent = '📋 Copiar Lista Completa (Panda + Fora)';
+        btnCopiarCompleta.style.cssText = 'background:#1d4ed8; color:#fff; border:none; border-radius:7px; padding:7px 12px; font-size:12px; font-weight:700; cursor:pointer;';
+
         const btnCopiarSemPanda = document.createElement('button');
         btnCopiarSemPanda.type = 'button';
         btnCopiarSemPanda.textContent = '📋 Copiar Lista dos "Sem Panda"';
@@ -2575,16 +3112,37 @@
 
         const btnBaixarCsv = document.createElement('button');
         btnBaixarCsv.type = 'button';
-        btnBaixarCsv.textContent = '📊 Baixar Planilha "Sem Panda" (.CSV)';
+        btnBaixarCsv.textContent = '📊 Baixar Planilha Completa (.CSV)';
         btnBaixarCsv.style.cssText = 'background:#16a34a; color:#fff; border:none; border-radius:7px; padding:7px 12px; font-size:12px; font-weight:700; cursor:pointer;';
+
+        const btnAtualizarPandaLote = document.createElement('button');
+        btnAtualizarPandaLote.type = 'button';
+        btnAtualizarPandaLote.textContent = '🐼 Atualizar Vimeo → Panda';
+        btnAtualizarPandaLote.title = 'Substitui no Moodle todos os vídeos Vimeo que já têm versão Panda mapeada';
+        btnAtualizarPandaLote.style.cssText = 'background:#0f766e; color:#fff; border:none; border-radius:7px; padding:7px 12px; font-size:12px; font-weight:800; cursor:pointer;';
+
+        const btnImportarMapaPanda = document.createElement('button');
+        btnImportarMapaPanda.type = 'button';
+        btnImportarMapaPanda.textContent = '📥 Importar mapa Panda';
+        btnImportarMapaPanda.title = 'Importar um JSON com o mapa Vimeo ID → Panda UUID para habilitar novas substituições';
+        btnImportarMapaPanda.style.cssText = 'background:#eef2ff; color:#1e40af; border:1px solid #c7d2fe; border-radius:7px; padding:7px 10px; font-size:11.5px; font-weight:800; cursor:pointer;';
+
+        const inputImportarMapaPanda = document.createElement('input');
+        inputImportarMapaPanda.type = 'file';
+        inputImportarMapaPanda.accept = '.json,application/json';
+        inputImportarMapaPanda.style.display = 'none';
 
         const btnLimparHistorico = document.createElement('button');
         btnLimparHistorico.type = 'button';
         btnLimparHistorico.textContent = '🗑️ Limpar Tabela';
         btnLimparHistorico.style.cssText = 'background:#e2e8f0; color:#334155; border:none; border-radius:7px; padding:7px 10px; font-size:11.5px; font-weight:700; cursor:pointer;';
 
+        grupoExportacao.appendChild(btnCopiarCompleta);
         grupoExportacao.appendChild(btnCopiarSemPanda);
         grupoExportacao.appendChild(btnBaixarCsv);
+        grupoExportacao.appendChild(btnAtualizarPandaLote);
+        grupoExportacao.appendChild(btnImportarMapaPanda);
+        grupoExportacao.appendChild(inputImportarMapaPanda);
         grupoExportacao.appendChild(btnLimparHistorico);
 
         barraKpiExport.appendChild(grupoFiltrosStatus);
@@ -2617,6 +3175,89 @@
             setTimeout(() => { badgeFeedbackExport.style.display = 'none'; }, 4500);
         }
 
+        function atualizarRotuloAtualizacaoPanda() {
+            if (!btnAtualizarPandaLote) return;
+            const base = typeof obterBasePorModuloAtivo === 'function' ? obterBasePorModuloAtivo() : registrosAuditoria;
+            const { videos } = contarAtualizacoesPandaDisponiveis(base);
+            btnAtualizarPandaLote.textContent = videos > 0
+                ? `🐼 Atualizar Vimeo → Panda (${videos})`
+                : '🐼 Atualizar Vimeo → Panda';
+            btnAtualizarPandaLote.disabled = videos === 0;
+            btnAtualizarPandaLote.style.opacity = videos === 0 ? '0.55' : '1';
+            btnAtualizarPandaLote.style.cursor = videos === 0 ? 'not-allowed' : 'pointer';
+            btnAtualizarPandaLote.title = videos > 0
+                ? `Substituir no Moodle ${videos} vídeo(s) Vimeo que já têm versão Panda mapeada`
+                : 'Nenhum vídeo Vimeo com versão Panda mapeada neste módulo. Importe um mapa Panda para habilitar.';
+        }
+
+        btnImportarMapaPanda.addEventListener('click', () => inputImportarMapaPanda.click());
+        inputImportarMapaPanda.addEventListener('change', async () => {
+            const arquivo = inputImportarMapaPanda.files && inputImportarMapaPanda.files[0];
+            inputImportarMapaPanda.value = '';
+            if (!arquivo) return;
+            try {
+                const texto = await arquivo.text();
+                const dados = normalizarMapaPandaVimeo(JSON.parse(texto));
+                const qtd = Object.keys(dados).length;
+                if (!qtd) throw new Error('Nenhum par Vimeo ID → Panda UUID válido foi encontrado no arquivo.');
+                let atuais = {};
+                try {
+                    atuais = JSON.parse(localStorage.getItem(CHAVE_MAPA_PANDA_VIMEO) || '{}') || {};
+                } catch (e) {}
+                Object.keys(dados).forEach(chave => {
+                    atuais[chave] = { pandaId: dados[chave].pandaId, titulo: dados[chave].titulo };
+                });
+                localStorage.setItem(CHAVE_MAPA_PANDA_VIMEO, JSON.stringify(atuais));
+                mapaPandaVimeoAtual = carregarMapaPandaVimeo();
+                renderizarFiltrosETabela();
+                mostrarFeedbackRapido(`✅ Mapa Panda importado: ${qtd} vídeo(s).`);
+            } catch (e) {
+                mostrarFeedbackRapido('❌ ' + (e.message || 'Arquivo de mapa inválido.'), '#dc2626');
+            }
+        });
+
+        btnAtualizarPandaLote.addEventListener('click', async () => {
+            const base = obterBasePorModuloAtivo();
+            const { encontros, videos } = contarAtualizacoesPandaDisponiveis(base);
+            if (!videos) {
+                mostrarFeedbackRapido('ℹ️ Nenhum vídeo Vimeo com versão Panda mapeada neste módulo.', '#0369a1');
+                return;
+            }
+            const ok = confirm(
+                `Atualizar automaticamente ${videos} vídeo(s) Vimeo para a versão Panda em ${encontros} encontro(s)?\n\n` +
+                'Cada atividade será editada e salva no Moodle. O progresso aparece no botão.'
+            );
+            if (!ok) return;
+
+            btnAtualizarPandaLote.disabled = true;
+            btnAtualizarPandaLote.style.opacity = '0.7';
+            let sucessos = 0;
+            let falhas = 0;
+            let processados = 0;
+            const feitos = new Set();
+            for (const reg of base) {
+                const copia = (reg.videos || []).slice();
+                for (const vObj of copia) {
+                    if (!vObj || vObj.ehPanda) continue;
+                    const mapaP = obterMapeamentoPandaDoVideo(vObj);
+                    if (!mapaP) continue;
+                    const chaveUnica = reg.chave + '|' + obterVimeoIdDoVideo(vObj);
+                    if (feitos.has(chaveUnica)) continue;
+                    feitos.add(chaveUnica);
+                    processados++;
+                    btnAtualizarPandaLote.textContent = `⏳ Atualizando ${processados}/${videos}...`;
+                    const deuCerto = await executarAtualizacaoPandaDoVideo(reg, vObj, mapaP, null, true);
+                    if (deuCerto) sucessos++;
+                    else falhas++;
+                    await new Promise(r => setTimeout(r, 250));
+                }
+            }
+            atualizarRotuloAtualizacaoPanda();
+            const resumo = `🐼 ${sucessos} vídeo(s) atualizado(s)${falhas ? ` • ❌ ${falhas} falha(s)` : ''}.`;
+            mostrarFeedbackRapido(resumo, falhas ? '#d97706' : '#15803d');
+            alert(resumo);
+        });
+
         const wrapperTabela = document.createElement('div');
         wrapperTabela.className = 'dema-wrapper-tabela';
 
@@ -2626,7 +3267,7 @@
         const thead = document.createElement('thead');
         thead.style.cssText = 'position:sticky; top:0; z-index:5; background:#f8fafc; border-bottom:2px solid #cbd5e1; color:#334155; box-shadow:0 1px 2px rgba(0,0,0,0.06);';
         const trHead = document.createElement('tr');
-        ['#', 'Módulo', 'Tema do Encontro', 'Status da Auditoria', 'Somente Vídeos Fora do Modelo Panda (Bloco & Player)', 'Anotação / Observação'].forEach(col => {
+        ['#', 'Módulo', 'Tema do Encontro', 'Status da Auditoria', 'Vídeos do Encontro (🐼 no Panda e ⚠️ fora do Panda)', 'Anotação / Observação'].forEach(col => {
             const th = document.createElement('th');
             th.style.cssText = 'padding:9px 10px; font-weight:700; font-size:11.5px;';
             th.textContent = col;
@@ -2646,6 +3287,18 @@
             if (r.validadoManual === 'OK') return false;
             const vidsNaoPanda = (Array.isArray(r.videos) ? r.videos : []).filter(v => v && !v.ehPanda);
             return r.status === 'SEM_PANDA' || r.status === 'PARCIAL_PANDA' || vidsNaoPanda.length > 0;
+        }
+
+        function obterQtdPanda(r) {
+            if (!r) return 0;
+            if (typeof r.qtdPanda === 'number') return r.qtdPanda;
+            return (Array.isArray(r.videos) ? r.videos : []).filter(v => v && v.ehPanda).length;
+        }
+
+        function obterQtdForaPanda(r) {
+            if (!r) return 0;
+            if (typeof r.qtdOutros === 'number') return r.qtdOutros;
+            return (Array.isArray(r.videos) ? r.videos : []).filter(v => v && !v.ehPanda).length;
         }
 
         function atualizarSelectFiltroModuloTabela() {
@@ -2690,11 +3343,15 @@
             return base.filter(r => {
                 if (filtroStatusAtivo === 'SEM_PANDA' && !ehItemSemVersaoPanda(r)) return false;
                 if (filtroStatusAtivo === 'COM_PANDA' && (r.status !== 'COM_PANDA' || ehItemSemVersaoPanda(r))) return false;
+                if (filtroStatusAtivo === 'COM_ALGUM_PANDA' && obterQtdPanda(r) <= 0) return false;
                 if (filtroStatusAtivo === 'AGUARDANDO' && r.status !== 'AGUARDANDO') return false;
                 if (filtroStatusAtivo === 'SEM_VIDEOS' && r.status !== 'SEM_VIDEOS') return false;
 
                 if (termo) {
-                    const alvoBusca = `${r.modulo} ${r.encontro} ${r.blocoNome} ${r.statusTexto} ${r.plataformas} ${r.observacao || ''}`.toLowerCase();
+                    const videosBusca = (Array.isArray(r.videos) ? r.videos : [])
+                        .map(v => `${v.bloco || ''} ${v.plataforma || ''} ${v.url || ''}`)
+                        .join(' ');
+                    const alvoBusca = `${r.modulo} ${r.encontro} ${r.blocoNome} ${r.statusTexto} ${r.plataformas} ${r.observacao || ''} ${videosBusca}`.toLowerCase();
                     if (!alvoBusca.includes(termo)) return false;
                 }
                 return true;
@@ -2707,16 +3364,18 @@
             const qtdTotal = base.length;
             const qtdAguardando = base.filter(r => r.status === 'AGUARDANDO').length;
             const qtdSemPandaTotal = base.filter(ehItemSemVersaoPanda).length;
+            const qtdComPanda = base.filter(r => obterQtdPanda(r) > 0).length;
             const qtd100Panda = base.filter(r => r.status === 'COM_PANDA' && !ehItemSemVersaoPanda(r)).length;
             const qtdSemVideos = base.filter(r => r.status === 'SEM_VIDEOS' && !ehItemSemVersaoPanda(r)).length;
-            const totalVideosPandaNoModulo = base.reduce((acc, r) => acc + (typeof r.qtdPanda === 'number' ? r.qtdPanda : 0), 0);
-            const totalVideosForaNoModulo = base.reduce((acc, r) => acc + (typeof r.qtdOutros === 'number' ? r.qtdOutros : 0), 0);
+            const totalVideosPandaNoModulo = base.reduce((acc, r) => acc + obterQtdPanda(r), 0);
+            const totalVideosForaNoModulo = base.reduce((acc, r) => acc + obterQtdForaPanda(r), 0);
 
             grupoFiltrosStatus.replaceChildren();
             const opcoesFiltro = [
                 { id: 'TODOS', txt: `📋 Todos (${qtdTotal})`, corAtiva: '#001ae6' },
                 { id: 'SEM_PANDA', txt: `⚠️ Não 100% Panda (${qtdSemPandaTotal} enc. / ${totalVideosForaNoModulo} víd. fora)`, corAtiva: '#e65100' },
-                { id: 'COM_PANDA', txt: `✅ 100% Modelo Panda (${qtd100Panda} enc. / ${totalVideosPandaNoModulo} víd. Panda)`, corAtiva: '#16a34a' },
+                { id: 'COM_ALGUM_PANDA', txt: `🐼 Com Vídeo Panda (${qtdComPanda} enc. / ${totalVideosPandaNoModulo} víd. Panda)`, corAtiva: '#1d4ed8' },
+                { id: 'COM_PANDA', txt: `✅ 100% Modelo Panda (${qtd100Panda} enc.)`, corAtiva: '#16a34a' },
                 { id: 'AGUARDANDO', txt: `⏳ Aguardando (${qtdAguardando})`, corAtiva: '#0284c7' },
                 { id: 'SEM_VIDEOS', txt: `⚪ Sem Vídeos (${qtdSemVideos})`, corAtiva: '#64748b' }
             ];
@@ -2739,8 +3398,10 @@
                 grupoFiltrosStatus.appendChild(btn);
             });
 
+            const scrollTopAnterior = wrapperTabela.scrollTop;
             tbody.replaceChildren();
             const filtrados = obterRegistrosFiltrados();
+            atualizarRotuloAtualizacaoPanda();
 
             if (filtrados.length === 0) {
                 const trVazio = document.createElement('tr');
@@ -2754,12 +3415,16 @@
                         : 'Nenhum encontro corresponde ao filtro selecionado.');
                 trVazio.appendChild(tdVazio);
                 tbody.appendChild(trVazio);
+                wrapperTabela.scrollTop = scrollTopAnterior;
                 return;
             }
 
             filtrados.forEach((reg, idxLinha) => {
                 const tr = document.createElement('tr');
                 const pendente = ehItemSemVersaoPanda(reg);
+                const emAuditoria = Boolean(chaveEncontroEmAuditoria) && reg.chave === chaveEncontroEmAuditoria;
+                tr.dataset.chave = reg.chave;
+                if (emAuditoria) tr.classList.add('dema-linha-auditando');
                 tr.style.cssText = `border-bottom:1px solid #e2e8f0; background:${pendente ? '#fffbeb' : (reg.status === 'COM_PANDA' ? '#f0fdf4' : '#ffffff')};`;
 
                 const tdNum = document.createElement('td');
@@ -2802,6 +3467,12 @@
                 } else {
                     pill.textContent = reg.statusTexto;
                 }
+                if (emAuditoria) {
+                    pill.textContent = '⏳ Auditando agora...';
+                    bgPill = '#bfdbfe';
+                    corPill = '#1d4ed8';
+                }
+                pill.className = 'dema-pill-status';
                 pill.style.cssText = `display:inline-block; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:${bgPill}; color:${corPill};`;
                 tdStatus.appendChild(pill);
                 tr.appendChild(tdStatus);
@@ -2862,47 +3533,99 @@
                 const vidsSemPanda = listaVids.filter(v => v && !v.ehPanda);
                 const vidsJaPanda = listaVids.filter(v => v && v.ehPanda);
 
-                // Exibe em destaque os vídeos que NÃO estão no modelo Panda
-                vidsSemPanda.forEach((vObj, idxSem) => {
-                    const btnPlayV = document.createElement('button');
-                    btnPlayV.type = 'button';
-                    const nomeBlocoCurto = (vObj.bloco || 'Bloco').slice(0, 34);
-                    btnPlayV.textContent = `▶️ Fora do Panda ${idxSem + 1}: [${nomeBlocoCurto}] — ⚠️ ${vObj.plataforma}`;
-                    btnPlayV.title = `Bloco: ${vObj.bloco || 'Geral'}\nPlataforma: ${vObj.plataforma}\nURL: ${vObj.url}`;
-                    btnPlayV.style.cssText = 'background:#d97706; color:#fff; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; text-align:left;';
-                    btnPlayV.addEventListener('click', () => abrirPreviewVideoNoModal(reg, vObj, idxSem));
-                    divAcoes.appendChild(btnPlayV);
-                });
+                // Resumo visual: quantos estão no Panda e quantos estão fora
+                if (vidsJaPanda.length > 0 || vidsSemPanda.length > 0) {
+                    const resumoVideos = document.createElement('div');
+                    resumoVideos.style.cssText = 'display:flex; gap:5px; flex-wrap:wrap; font-size:10.5px; font-weight:800;';
+                    const badgePanda = document.createElement('span');
+                    badgePanda.textContent = `🐼 ${vidsJaPanda.length} no Panda`;
+                    badgePanda.style.cssText = 'background:#dbeafe; color:#1e40af; border-radius:999px; padding:2px 8px;';
+                    const badgeFora = document.createElement('span');
+                    badgeFora.textContent = `⚠️ ${vidsSemPanda.length} fora`;
+                    badgeFora.style.cssText = `background:${vidsSemPanda.length ? '#ffedd5' : '#dcfce7'}; color:${vidsSemPanda.length ? '#c2410c' : '#166534'}; border-radius:999px; padding:2px 8px;`;
+                    resumoVideos.appendChild(badgePanda);
+                    resumoVideos.appendChild(badgeFora);
+                    divAcoes.appendChild(resumoVideos);
+                }
 
-                // Indica quantos estão no modelo Panda (recolhido em 1 botão discreto para não poluir a célula)
+                // Vídeos que JÁ estão no modelo Panda — sempre visíveis
                 if (vidsJaPanda.length > 0) {
-                    const boxPandaRecolhido = document.createElement('div');
-                    boxPandaRecolhido.style.cssText = 'display:none; flex-direction:column; gap:4px; margin-top:2px;';
+                    const grupoPanda = document.createElement('div');
+                    grupoPanda.style.cssText = 'display:flex; flex-direction:column; gap:4px; width:100%;';
+                    const tituloPanda = document.createElement('div');
+                    tituloPanda.textContent = `🐼 No modelo Panda (${vidsJaPanda.length})`;
+                    tituloPanda.style.cssText = 'font-size:10.5px; font-weight:800; color:#1e40af; border-bottom:1px solid #bfdbfe; padding-bottom:2px;';
+                    grupoPanda.appendChild(tituloPanda);
 
                     vidsJaPanda.forEach((vObj, idxP) => {
                         const btnPlayP = document.createElement('button');
                         btnPlayP.type = 'button';
-                        const nomeBlocoCurto = (vObj.bloco || 'Bloco').slice(0, 34);
-                        btnPlayP.textContent = `🐼 Panda ${idxP + 1}: [${nomeBlocoCurto}]`;
-                        btnPlayP.title = `Bloco: ${vObj.bloco || 'Geral'}\nURL: ${vObj.url}`;
-                        btnPlayP.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:5px; padding:3px 8px; font-size:10.5px; font-weight:700; cursor:pointer; text-align:left;';
+                        const nomeBlocoCurto = (vObj.bloco || 'Bloco').slice(0, 32);
+                        btnPlayP.textContent = `🐼 Panda ${idxP + 1}: [${nomeBlocoCurto}] — ${vObj.plataforma || 'Panda Video'}`;
+                        btnPlayP.title = `Bloco: ${vObj.bloco || 'Geral'}\nPlataforma: ${vObj.plataforma || 'Panda Video'}\nURL: ${vObj.url}`;
+                        btnPlayP.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; text-align:left;';
                         btnPlayP.addEventListener('click', () => abrirPreviewVideoNoModal(reg, vObj, idxP));
-                        boxPandaRecolhido.appendChild(btnPlayP);
+                        grupoPanda.appendChild(btnPlayP);
                     });
+                    divAcoes.appendChild(grupoPanda);
+                }
 
-                    const btnTogglePanda = document.createElement('button');
-                    btnTogglePanda.type = 'button';
-                    btnTogglePanda.textContent = `🐼 ${vidsJaPanda.length} no modelo Panda (ver ▾)`;
-                    btnTogglePanda.style.cssText = 'background:#eef2ff; color:#1e40af; border:1px solid #c7d2fe; border-radius:5px; padding:2px 7px; font-size:10.5px; font-weight:700; cursor:pointer;';
-                    btnTogglePanda.addEventListener('click', () => {
-                        const aberto = boxPandaRecolhido.style.display !== 'none';
-                        boxPandaRecolhido.style.display = aberto ? 'none' : 'flex';
-                        btnTogglePanda.textContent = aberto
-                            ? `🐼 ${vidsJaPanda.length} no modelo Panda (ver ▾)`
-                            : `🐼 Ocultar ${vidsJaPanda.length} Panda ▴`;
+                // Vídeos que NÃO estão no modelo Panda — continuam visíveis
+                if (vidsSemPanda.length > 0) {
+                    const grupoFora = document.createElement('div');
+                    grupoFora.style.cssText = 'display:flex; flex-direction:column; gap:4px; width:100%; margin-top:3px;';
+                    const tituloFora = document.createElement('div');
+                    tituloFora.textContent = `⚠️ Fora do modelo Panda (${vidsSemPanda.length})`;
+                    tituloFora.style.cssText = 'font-size:10.5px; font-weight:800; color:#c2410c; border-bottom:1px solid #fed7aa; padding-bottom:2px;';
+                    grupoFora.appendChild(tituloFora);
+
+                    vidsSemPanda.forEach((vObj, idxSem) => {
+                        const btnPlayV = document.createElement('button');
+                        btnPlayV.type = 'button';
+                        const nomeBlocoCurto = (vObj.bloco || 'Bloco').slice(0, 32);
+                        btnPlayV.textContent = `▶️ Fora ${idxSem + 1}: [${nomeBlocoCurto}] — ⚠️ ${vObj.plataforma}`;
+                        btnPlayV.title = `Bloco: ${vObj.bloco || 'Geral'}\nPlataforma: ${vObj.plataforma}\nURL: ${vObj.url}`;
+                        btnPlayV.style.cssText = 'background:#d97706; color:#fff; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; text-align:left;';
+                        btnPlayV.addEventListener('click', () => abrirPreviewVideoNoModal(reg, vObj, idxSem));
+                        grupoFora.appendChild(btnPlayV);
+
+                        const mapaP = obterMapeamentoPandaDoVideo(vObj);
+                        if (mapaP) {
+                            const btnAtualizarPanda = document.createElement('button');
+                            btnAtualizarPanda.type = 'button';
+                            btnAtualizarPanda.textContent = '🐼 Atualizar para versão Panda';
+                            btnAtualizarPanda.title = `Substituir no Moodle por: ${mapaP.titulo || mapaP.pandaId}`;
+                            btnAtualizarPanda.style.cssText = 'background:#0f766e; color:#fff; border:none; border-radius:5px; padding:4px 8px; font-size:10.5px; font-weight:800; cursor:pointer; text-align:left;';
+                            btnAtualizarPanda.addEventListener('click', () => {
+                                executarAtualizacaoPandaDoVideo(reg, vObj, mapaP, btnAtualizarPanda);
+                            });
+                            grupoFora.appendChild(btnAtualizarPanda);
+                        } else {
+                            const semPanda = document.createElement('span');
+                            semPanda.textContent = '🐼 sem versão Panda mapeada';
+                            semPanda.title = 'Importe um mapa Vimeo → Panda para habilitar a troca automática deste vídeo.';
+                            semPanda.style.cssText = 'font-size:10px; color:#94a3b8; font-weight:700; padding:2px 0;';
+                            grupoFora.appendChild(semPanda);
+                        }
                     });
-                    divAcoes.appendChild(btnTogglePanda);
-                    divAcoes.appendChild(boxPandaRecolhido);
+                    divAcoes.appendChild(grupoFora);
+                }
+
+                if (vidsJaPanda.length === 0 && vidsSemPanda.length === 0) {
+                    const semVideos = document.createElement('span');
+                    semVideos.textContent = '⚪ Sem vídeos detectados';
+                    semVideos.style.cssText = 'font-size:11px; color:#64748b; font-weight:700;';
+                    divAcoes.appendChild(semVideos);
+                } else if (vidsJaPanda.length === 0) {
+                    const nenhumPanda = document.createElement('span');
+                    nenhumPanda.textContent = '— Nenhum vídeo no Panda';
+                    nenhumPanda.style.cssText = 'font-size:10.5px; color:#9a3412; font-weight:700;';
+                    divAcoes.appendChild(nenhumPanda);
+                } else if (vidsSemPanda.length === 0) {
+                    const tudoPanda = document.createElement('span');
+                    tudoPanda.textContent = '✅ Nenhum vídeo fora do Panda';
+                    tudoPanda.style.cssText = 'font-size:10.5px; color:#166534; font-weight:700;';
+                    divAcoes.appendChild(tudoPanda);
                 }
 
                 tdAcoes.appendChild(divAcoes);
@@ -2924,6 +3647,7 @@
 
                 tbody.appendChild(tr);
             });
+            wrapperTabela.scrollTop = scrollTopAnterior;
         }
 
         function inserirOuAtualizarRegistro(novoReg, pularRender = false) {
@@ -2950,9 +3674,14 @@
             if (!urlAlvo) return;
             btnCarregarEncontrosModulo.disabled = true;
             btnCarregarEncontrosModulo.textContent = '⏳ Carregando Encontros...';
-            boxProgressoAuditoria.style.display = 'flex';
-            barraProgressoAud.style.width = '35%';
-            txtProgressoAuditoria.textContent = '⏳ Buscando lista de Encontros do Módulo selecionado...';
+            pararTimerProgresso();
+            progressoAud = { total: 0, concluidos: 0, falhas: 0, inicio: 0, ativo: false, etapa: '' };
+            exibirProgressoAuditoria({
+                mensagem: '⏳ Buscando lista de Encontros do Módulo selecionado...',
+                pct: 35,
+                detalhe: 'Conectando ao Moodle e lendo a lista de cursos...',
+                ativo: true
+            });
 
             try {
                 const ehMesmaUrl = normalizarUrlMoodle(urlAlvo, window.location.href) === normalizarUrlMoodle(window.location.href, window.location.href);
@@ -2969,13 +3698,16 @@
                         }
                     });
                     if (subModulos[0]) selectModuloAlvo.value = subModulos[0].url;
-                    barraProgressoAud.style.width = '100%';
-                    txtProgressoAuditoria.textContent = `ℹ️ "${nomeModulo}" possui ${subModulos.length} módulos internos carregados no seletor acima. Escolha um e clique novamente em "Carregar Encontros".`;
+                    exibirProgressoAuditoria({
+                        mensagem: `ℹ️ "${nomeModulo}" possui ${subModulos.length} módulos internos carregados no seletor acima.`,
+                        pct: 100,
+                        detalhe: 'Escolha um módulo interno e clique em "Carregar Encontros Deste Módulo".',
+                        ativo: false
+                    });
                     return;
                 }
 
                 if (encontros.length === 0) {
-                    barraProgressoAud.style.width = '100%';
                     if (/\/course\/view\.php\?[^#]*\bid=\d+/i.test(urlAlvo)) {
                         await auditarUmEncontroEspecifico({
                             url: urlAlvo,
@@ -2985,7 +3717,12 @@
                         });
                         return;
                     }
-                    txtProgressoAuditoria.textContent = `ℹ️ Nenhum encontro listado diretamente em "${nomeModulo}". Escolha outra opção no seletor acima (ex.: uma subcategoria de Módulo).`;
+                    exibirProgressoAuditoria({
+                        mensagem: `ℹ️ Nenhum encontro listado diretamente em "${nomeModulo}".`,
+                        pct: 100,
+                        detalhe: 'Escolha outra opção no seletor acima (ex.: uma subcategoria de Módulo).',
+                        ativo: false
+                    });
                     return;
                 }
 
@@ -3005,10 +3742,20 @@
                 salvarHistoricoAuditoriaPanda(registrosAuditoria);
                 filtroModuloAtivo = nomeModulo;
                 renderizarFiltrosETabela();
-                barraProgressoAud.style.width = '100%';
-                txtProgressoAuditoria.textContent = `✅ Módulo "${nomeModulo}" carregado com ${encontros.length} encontros!`;
+                exibirProgressoAuditoria({
+                    mensagem: `✅ Módulo "${nomeModulo}" carregado com ${encontros.length} encontros!`,
+                    pct: 100,
+                    detalhe: 'Clique em "🚀 Auditar Todos" ou audite encontro por encontro.',
+                    ativo: false
+                });
             } catch (err) {
-                txtProgressoAuditoria.textContent = `❌ Erro ao carregar encontros do módulo: ${err.message || err}`;
+                exibirProgressoAuditoria({
+                    mensagem: `❌ Erro ao carregar encontros do módulo: ${err.message || err}`,
+                    pct: 100,
+                    detalhe: '',
+                    ativo: false,
+                    estado: 'erro'
+                });
             } finally {
                 btnCarregarEncontrosModulo.disabled = false;
                 btnCarregarEncontrosModulo.textContent = '📂 Carregar Encontros Deste Módulo';
@@ -3020,23 +3767,54 @@
                 botaoLinha.disabled = true;
                 botaoLinha.textContent = '⏳ Auditando...';
             }
-            boxProgressoAuditoria.style.display = 'flex';
-            barraProgressoAud.style.width = '50%';
-            txtProgressoAuditoria.textContent = `⏳ Auditando Encontro: "${titulo}" (procurando vídeos fora do modelo Panda)...`;
+
+            const chaveEstimada = url ? `enc::${normalizarUrlMoodle(url, window.location.href)}` : null;
+            pararTimerProgresso();
+            progressoAud = {
+                total: 1,
+                concluidos: 0,
+                falhas: 0,
+                inicio: Date.now(),
+                ativo: true,
+                etapa: 'Carregando a página do encontro...'
+            };
+            timerProgressoAud = setInterval(atualizarDetalheProgresso, 1000);
+            exibirProgressoAuditoria({
+                mensagem: `⏳ Auditando Encontro: "${titulo}" (procurando vídeos fora do modelo Panda)...`,
+                pct: 20,
+                ativo: true
+            });
+            marcarLinhaEmAuditoria(chaveEstimada);
 
             try {
                 const resultado = await auditarEncontroUnico({
                     urlEncontro: url,
                     tituloEncontro: titulo,
                     nomeModulo: modulo || nomeModuloAtualCarregado,
-                    docJaCarregado: docLocal
+                    docJaCarregado: docLocal,
+                    onProgresso: (etapa) => {
+                        progressoAud.etapa = etapa;
+                        atualizarDetalheProgresso();
+                    }
                 });
+                progressoAud.concluidos = 1;
+                chaveEncontroEmAuditoria = null;
                 inserirOuAtualizarRegistro(resultado);
-                barraProgressoAud.style.width = '100%';
-                txtProgressoAuditoria.textContent = `✅ Encontro "${resultado.encontro}" auditado: ${resultado.statusTexto}`;
+                finalizarProgressoAuditoria(
+                    `✅ Encontro "${resultado.encontro}" auditado: ${resultado.statusTexto}`,
+                    100,
+                    'ok'
+                );
                 return resultado;
             } catch (err) {
-                txtProgressoAuditoria.textContent = `❌ Falha ao auditar "${titulo}": ${err.message || err}`;
+                progressoAud.falhas = 1;
+                chaveEncontroEmAuditoria = null;
+                marcarLinhaEmAuditoria(null);
+                finalizarProgressoAuditoria(
+                    `❌ Falha ao auditar "${titulo}": ${err.message || err}`,
+                    100,
+                    'erro'
+                );
                 return null;
             } finally {
                 if (botaoLinha) {
@@ -3052,27 +3830,6 @@
 
         btnCarregarEncontrosModulo.addEventListener('click', carregarEncontrosDoModuloSelecionado);
 
-        btnAuditarProximoEncontro.addEventListener('click', async () => {
-            if (auditoriaRodando) return;
-            let base = obterBasePorModuloAtivo();
-            let proximo = base.find(r => r.status === 'AGUARDANDO');
-            if (!proximo) {
-                await carregarEncontrosDoModuloSelecionado();
-                base = obterBasePorModuloAtivo();
-                proximo = base.find(r => r.status === 'AGUARDANDO');
-            }
-            if (!proximo) {
-                txtProgressoAuditoria.textContent = '✅ Todos os encontros carregados deste módulo já foram auditados!';
-                boxProgressoAuditoria.style.display = 'flex';
-                return;
-            }
-            await auditarUmEncontroEspecifico({
-                url: proximo.urlEncontro,
-                titulo: proximo.encontro,
-                modulo: proximo.modulo
-            });
-        });
-
         btnAuditarModuloInteiro.addEventListener('click', async () => {
             if (auditoriaRodando) return;
             let base = obterBasePorModuloAtivo();
@@ -3087,46 +3844,81 @@
             const sinal = ctrlAbortAuditoria.signal;
 
             btnAuditarModuloInteiro.disabled = true;
-            btnAuditarProximoEncontro.disabled = true;
             btnPararAuditoria.style.display = 'inline-block';
-            boxProgressoAuditoria.style.display = 'flex';
+
+            const alvosModulo = base.filter(r => r.status === 'AGUARDANDO').length > 0
+                ? base.filter(r => r.status === 'AGUARDANDO')
+                : base;
+
+            iniciarProgressoAuditoria(alvosModulo.length);
 
             try {
-                const alvosModulo = base.filter(r => r.status === 'AGUARDANDO').length > 0
-                    ? base.filter(r => r.status === 'AGUARDANDO')
-                    : base;
-
                 for (let i = 0; i < alvosModulo.length; i++) {
                     if (sinal.aborted) break;
                     const item = alvosModulo[i];
-                    const pct = Math.round(((i + 0.3) / alvosModulo.length) * 100);
-                    barraProgressoAud.style.width = `${pct}%`;
-                    txtProgressoAuditoria.textContent = `⏳ [Encontro ${i + 1} de ${alvosModulo.length}] ${item.modulo} ➔ ${item.encontro} (procurando vídeos fora do Panda)...`;
+                    const pctBase = Math.round(((i + 0.2) / alvosModulo.length) * 100);
+                    progressoAud.etapa = 'Carregando a página do encontro...';
+                    exibirProgressoAuditoria({
+                        mensagem: `⏳ [Encontro ${i + 1} de ${alvosModulo.length}] ${item.modulo} ➔ ${item.encontro}`,
+                        pct: pctBase,
+                        ativo: true
+                    });
+                    marcarLinhaEmAuditoria(item.chave);
 
                     try {
                         const res = await auditarEncontroUnico({
                             urlEncontro: item.urlEncontro,
                             tituloEncontro: item.encontro,
                             nomeModulo: item.modulo,
-                            sinalAbort: sinal
+                            sinalAbort: sinal,
+                            onProgresso: (etapa) => {
+                                progressoAud.etapa = etapa;
+                                atualizarDetalheProgresso();
+                            }
                         });
+                        progressoAud.concluidos += 1;
+                        chaveEncontroEmAuditoria = null;
                         inserirOuAtualizarRegistro(res);
                     } catch (e) {
                         if (sinal.aborted) break;
+                        progressoAud.falhas += 1;
+                        chaveEncontroEmAuditoria = null;
+                        marcarLinhaEmAuditoria(null);
+                        progressoAud.etapa = `Falha: ${e.message || e}`;
                     }
-                    barraProgressoAud.style.width = `${Math.round(((i + 1) / alvosModulo.length) * 100)}%`;
+
+                    exibirProgressoAuditoria({
+                        mensagem: `⏳ [Encontro ${i + 1} de ${alvosModulo.length}] ${item.modulo} ➔ ${item.encontro}`,
+                        pct: Math.round(((i + 1) / alvosModulo.length) * 100),
+                        ativo: true
+                    });
                 }
 
                 const baseAtualizada = obterBasePorModuloAtivo();
                 const qtdSemPanda = baseAtualizada.filter(ehItemSemVersaoPanda).length;
                 const qtd100Panda = baseAtualizada.filter(r => r.status === 'COM_PANDA' && !ehItemSemVersaoPanda(r)).length;
-                txtProgressoAuditoria.textContent = sinal.aborted
-                    ? '⏸️ Auditoria pausada! Clique em "⏭️ Auditar Próximo" ou "🚀 Auditar Todos" para continuar.'
-                    : `✅ Módulo concluído! ${baseAtualizada.length} encontros auditados (${qtd100Panda} estão 100% Panda | ${qtdSemPanda} NÃO estão 100% Panda).`;
+                const feitos = progressoAud.concluidos + progressoAud.falhas;
+                const pctFinal = alvosModulo.length > 0
+                    ? Math.round((feitos / alvosModulo.length) * 100)
+                    : 100;
+                if (sinal.aborted) {
+                    finalizarProgressoAuditoria(
+                        '⏸️ Auditoria pausada! Clique em "🚀 Auditar Todos os Encontros Deste Módulo" para continuar de onde parou.',
+                        pctFinal,
+                        'pausa'
+                    );
+                } else {
+                    finalizarProgressoAuditoria(
+                        `✅ Módulo concluído! ${baseAtualizada.length} encontros auditados (${qtd100Panda} estão 100% Panda | ${qtdSemPanda} NÃO estão 100% Panda).`,
+                        100,
+                        'ok'
+                    );
+                }
             } finally {
+                chaveEncontroEmAuditoria = null;
+                marcarLinhaEmAuditoria(null);
                 auditoriaRodando = false;
                 btnAuditarModuloInteiro.disabled = false;
-                btnAuditarProximoEncontro.disabled = false;
                 btnPararAuditoria.style.display = 'none';
             }
         });
@@ -3138,6 +3930,46 @@
         inputBuscaTabela.addEventListener('input', () => {
             termoBuscaTabela = inputBuscaTabela.value || '';
             renderizarFiltrosETabela();
+        });
+
+        btnCopiarCompleta.addEventListener('click', async () => {
+            const lista = obterBasePorModuloAtivo();
+            if (lista.length === 0) {
+                mostrarFeedbackRapido('ℹ️ Audite ao menos 1 encontro antes de copiar a lista completa.', '#0369a1');
+                return;
+            }
+
+            const linhasTxt = [
+                `📋 AUDITORIA COMPLETA — PANDA + FORA DO PANDA (${lista.length} encontros)`,
+                `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
+                '------------------------------------------------------------'
+            ];
+
+            lista.forEach(item => {
+                const vidsPanda = (Array.isArray(item.videos) ? item.videos : []).filter(v => v && v.ehPanda);
+                const vidsFora = (Array.isArray(item.videos) ? item.videos : []).filter(v => v && !v.ehPanda);
+                linhasTxt.push(`\n📦 ${item.modulo} › ${item.encontro}`);
+                linhasTxt.push(`   Status: ${item.statusTexto}`);
+                linhasTxt.push(`   🐼 No modelo Panda (${vidsPanda.length}):`);
+                if (vidsPanda.length === 0) {
+                    linhasTxt.push('      - nenhum');
+                } else {
+                    vidsPanda.forEach(v => linhasTxt.push(`      - [${v.bloco || 'Bloco'}] ${v.plataforma || 'Panda Video'}: ${v.url}`));
+                }
+                linhasTxt.push(`   ⚠️ Fora do modelo Panda (${vidsFora.length}):`);
+                if (vidsFora.length === 0) {
+                    linhasTxt.push('      - nenhum');
+                } else {
+                    vidsFora.forEach(v => linhasTxt.push(`      - [${v.bloco || 'Bloco'}] ${v.plataforma}: ${v.url}`));
+                }
+            });
+
+            try {
+                await navigator.clipboard.writeText(linhasTxt.join('\n'));
+                mostrarFeedbackRapido(`✅ Lista completa com ${lista.length} encontros copiada!`);
+            } catch (e) {
+                mostrarFeedbackRapido('❌ Não foi possível copiar automaticamente.', '#dc2626');
+            }
         });
 
         btnCopiarSemPanda.addEventListener('click', async () => {
@@ -3191,34 +4023,41 @@
                 'Tema do Encontro',
                 '100% no Modelo Panda?',
                 'Status da Auditoria',
-                'Blocos com Video Fora do Panda',
+                'Blocos com Video no Panda',
                 'Qtd no Modelo Panda',
+                'Detalhes dos Videos no Panda (Bloco e Plataforma)',
+                'URLs dos Videos no Panda',
+                'Blocos com Video Fora do Panda',
                 'Qtd Fora do Modelo Panda',
                 'Detalhes dos Videos Fora do Panda (Bloco e Plataforma)',
+                'URLs dos Videos Fora do Panda',
                 'Validacao Manual',
                 'Observacao / Anotacao',
-                'URLs dos Videos Fora do Panda',
                 'URL do Encontro no Moodle',
                 'Data da Auditoria'
             ].join(';');
 
             const linhasCsv = listaExport.map(r => {
+                const vidsPanda = (r.videos || []).filter(v => v && v.ehPanda);
                 const vidsSem = (r.videos || []).filter(v => v && !v.ehPanda);
-                const qtdPanda = typeof r.qtdPanda === 'number'
-                    ? r.qtdPanda
-                    : (r.videos || []).filter(v => v && v.ehPanda).length;
+                const qtdPanda = obterQtdPanda(r);
+                const blocosPanda = Array.from(new Set(vidsPanda.map(v => v.bloco).filter(Boolean))).join(' | ');
+                const blocosFora = Array.from(new Set(vidsSem.map(v => v.bloco).filter(Boolean))).join(' | ');
                 return [
                     escCsv(r.modulo),
                     escCsv(r.encontro),
                     escCsv(r.status === 'AGUARDANDO' ? 'AGUARDANDO' : (!ehItemSemVersaoPanda(r) ? 'SIM (100% PANDA)' : 'NAO')),
                     escCsv(r.statusTexto),
-                    escCsv(r.blocoNome),
+                    escCsv(blocosPanda),
                     escCsv(qtdPanda),
+                    escCsv(vidsPanda.map(v => `[${v.bloco || 'Bloco'}] ${v.plataforma || 'Panda Video'}`).join(' | ')),
+                    escCsv(vidsPanda.map(v => `[${v.bloco || 'Bloco'}] ${v.url}`).join(' | ')),
+                    escCsv(blocosFora),
                     escCsv(vidsSem.length),
-                    escCsv(r.plataformas),
+                    escCsv(vidsSem.map(v => `[${v.bloco || 'Bloco'}] ${v.plataforma}`).join(' | ')),
+                    escCsv(vidsSem.map(v => `[${v.bloco || 'Bloco'}] ${v.url}`).join(' | ')),
                     escCsv(r.validadoManual || ''),
                     escCsv(r.observacao || ''),
-                    escCsv(vidsSem.map(v => `[${v.bloco || 'Bloco'}] ${v.url}`).join(' | ')),
                     escCsv(r.urlEncontro || ''),
                     escCsv(r.auditadoEm || '')
                 ].join(';');
@@ -5386,6 +6225,2168 @@
         executarCarregamentoGrafico(true);
     }
 
+    // =========================================================================
+    // MOTOR DE BLOQUEIO DE FÓRUNS POR DATA (ABERTURA E ENCERRAMENTO)
+    // =========================================================================
+    const MAPA_MESES_FORUM_MOODLE = Object.freeze({
+        jan: 1, janeiro: 1, january: 1,
+        fev: 2, fevereiro: 2, feb: 2, february: 2,
+        mar: 3, marco: 3, march: 3,
+        abr: 4, abril: 4, apr: 4, april: 4,
+        mai: 5, maio: 5, may: 5,
+        jun: 6, junho: 6, june: 6,
+        jul: 7, julho: 7, july: 7,
+        ago: 8, agosto: 8, aug: 8, august: 8,
+        set: 9, setembro: 9, sep: 9, sept: 9, september: 9,
+        out: 10, outubro: 10, oct: 10, october: 10,
+        nov: 11, novembro: 11, november: 11,
+        dez: 12, dezembro: 12, dec: 12, december: 12
+    });
+
+    function normalizarTextoComparacaoForum(str) {
+        return String(str || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function identificarTipoForumAlvo(titulo) {
+        const norm = normalizarTextoComparacaoForum(titulo);
+        if (!norm) return '';
+        if (/(mudanca\s+comeca(?:\s+aqui\s+e\s+agora)?|\bencerramento\b)/.test(norm)) {
+            return 'encerramento';
+        }
+        if (/\babertura\b/.test(norm)) {
+            return 'abertura';
+        }
+        return '';
+    }
+
+    function extrairChaveCanonicaForumUrl(urlStr) {
+        try {
+            const u = new URL(urlStr, window.location.origin);
+            const id = u.searchParams.get('id');
+            if (id) return `cmid:${id}`;
+            const f = u.searchParams.get('f');
+            if (f) return `forum:${f}`;
+            return u.origin + u.pathname + u.search;
+        } catch (e) {
+            return String(urlStr || '');
+        }
+    }
+
+    function extrairLinksForunsAlvoDeDocCurso(doc, baseUrl) {
+        if (!doc) return [];
+        const area = obterAreaPrincipalMoodle(doc) || doc.body || doc;
+        if (!area || typeof area.querySelectorAll !== 'function') return [];
+
+        const encontrados = [];
+        const vistos = new Set();
+
+        Array.from(area.querySelectorAll('a[href]')).forEach(aEl => {
+            if (elementoEstaOcultoNoMoodle(aEl)) return;
+            const href = aEl.getAttribute('href') || '';
+            const urlNorm = normalizarUrlMoodle(href, baseUrl || window.location.href);
+            if (!urlNorm) return;
+            if (!/\/mod\/forum\/view\.php\?[^#]*\b(?:id|f)=\d+/i.test(urlNorm)) return;
+            if (/[?&](sesskey|delete|edit|hide|show|move|duplicate|action=)/i.test(urlNorm)) return;
+
+            let titulo = obterTituloElementoComFallback(aEl);
+            let tipo = identificarTipoForumAlvo(titulo);
+            if (!tipo) {
+                const itemAtiv = aEl.closest('li.activity, .activity-item');
+                const inst = itemAtiv ? itemAtiv.querySelector('.instancename, .activityname') : null;
+                const titInst = limparTextoMoodle(inst);
+                if (titInst) {
+                    tipo = identificarTipoForumAlvo(titInst);
+                    if (tipo) titulo = titInst;
+                }
+            }
+            if (!tipo) return;
+
+            const chave = extrairChaveCanonicaForumUrl(urlNorm);
+            if (vistos.has(chave)) return;
+            vistos.add(chave);
+
+            encontrados.push({
+                tipo,
+                titulo: titulo || (tipo === 'abertura' ? 'Fórum de Abertura' : 'A mudança começa aqui e agora'),
+                url: urlNorm
+            });
+        });
+
+        encontrados.sort((a, b) => {
+            if (a.tipo === b.tipo) return 0;
+            return a.tipo === 'abertura' ? -1 : 1;
+        });
+        return encontrados;
+    }
+
+    function parsearDataCriacaoDiscussaoMoodle(textoData, attrDatetime = '', attrTimestamp = '') {
+        const txtBruto = String(textoData || '').replace(/\s+/g, ' ').trim();
+        const txtNorm = normalizarTextoComparacaoForum(txtBruto);
+
+        const formatarISO = (ano, mes, dia) => {
+            const val = validarDataCalendarioMoodle(ano, mes, dia);
+            if (!val) return '';
+            return `${val.ano}-${String(val.mes).padStart(2, '0')}-${String(val.dia).padStart(2, '0')}`;
+        };
+
+        // 1. DD mes[.] YYYY (ex: "25 jun. 2025", "9 dez. 2026", "10 de dezembro de 2026")
+        const mDiaMesAno = txtNorm.match(/\b(\d{1,2})\s*(?:de\s*)?([a-z]{3,12})\.?,?\s*(?:de\s*)?(\d{4})\b/);
+        if (mDiaMesAno) {
+            const mes = MAPA_MESES_FORUM_MOODLE[mDiaMesAno[2]] || 0;
+            const iso = mes ? formatarISO(parseInt(mDiaMesAno[3], 10), mes, parseInt(mDiaMesAno[1], 10)) : '';
+            if (iso) return { dataISO: iso, dataTexto: txtBruto };
+        }
+
+        // 2. mes[.] DD, YYYY (ex: "Jun 25, 2025")
+        const mMesDiaAno = txtNorm.match(/\b([a-z]{3,12})\.?\s+(\d{1,2}),?\s+(\d{4})\b/);
+        if (mMesDiaAno) {
+            const mes = MAPA_MESES_FORUM_MOODLE[mMesDiaAno[1]] || 0;
+            const iso = mes ? formatarISO(parseInt(mMesDiaAno[3], 10), mes, parseInt(mMesDiaAno[2], 10)) : '';
+            if (iso) return { dataISO: iso, dataTexto: txtBruto };
+        }
+
+        // 3. DD/MM/YYYY ou DD-MM-YYYY
+        const mBr = txtNorm.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})\b/);
+        if (mBr) {
+            const iso = formatarISO(parseInt(mBr[3], 10), parseInt(mBr[2], 10), parseInt(mBr[1], 10));
+            if (iso) return { dataISO: iso, dataTexto: txtBruto };
+        }
+
+        // 4. YYYY-MM-DD
+        const mIsoTxt = txtNorm.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+        if (mIsoTxt) {
+            const iso = formatarISO(parseInt(mIsoTxt[1], 10), parseInt(mIsoTxt[2], 10), parseInt(mIsoTxt[3], 10));
+            if (iso) return { dataISO: iso, dataTexto: txtBruto };
+        }
+
+        // 5. Fallback para atributo datetime ISO do <time>
+        const dtAttr = String(attrDatetime || '').trim();
+        const mDtAttr = dtAttr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (mDtAttr) {
+            const iso = formatarISO(parseInt(mDtAttr[1], 10), parseInt(mDtAttr[2], 10), parseInt(mDtAttr[3], 10));
+            if (iso) {
+                return {
+                    dataISO: iso,
+                    dataTexto: txtBruto || `${mDtAttr[3]}/${mDtAttr[2]}/${mDtAttr[1]}`
+                };
+            }
+        }
+
+        // 6. Fallback para data-timestamp Unix (segundos)
+        const tsNum = Number(String(attrTimestamp || '').trim());
+        if (Number.isFinite(tsNum) && tsNum > 946684800 && tsNum < 4102444800) {
+            const dObj = new Date(tsNum * 1000);
+            const iso = formatarDataLocalYYYYMMDD(dObj);
+            const brFallback = `${String(dObj.getDate()).padStart(2, '0')}/${String(dObj.getMonth() + 1).padStart(2, '0')}/${dObj.getFullYear()}`;
+            return {
+                dataISO: iso,
+                dataTexto: txtBruto || brFallback
+            };
+        }
+
+        return { dataISO: '', dataTexto: txtBruto };
+    }
+
+    function extrairElementoDataCriacaoLinhaForum(row) {
+        if (!row) return { texto: '', datetime: '', timestamp: '' };
+
+        const timeCriado =
+            row.querySelector('time[id*="created-"]') ||
+            row.querySelector('td.author time, th.author time, .author time');
+        if (timeCriado) {
+            return {
+                texto: limparTextoMoodle(timeCriado),
+                datetime: timeCriado.getAttribute('datetime') || '',
+                timestamp: timeCriado.getAttribute('data-timestamp') || ''
+            };
+        }
+
+        const autorInfoLinhaData = row.querySelector('td.author .author-info > div:last-child, .author .author-info > div:last-child');
+        if (autorInfoLinhaData) {
+            return {
+                texto: limparTextoMoodle(autorInfoLinhaData),
+                datetime: '',
+                timestamp: ''
+            };
+        }
+
+        // Fallback seguro: primeiro <time> da linha que não pertença à coluna de "última mensagem" (modified)
+        const timesRow = Array.from(row.querySelectorAll('time'));
+        const candidato = timesRow.find(t => {
+            const id = String(t.id || '').toLowerCase();
+            if (id.includes('modified-')) return false;
+            if (t.closest('a[href*="discuss.php#p"]')) return false;
+            return true;
+        });
+        if (candidato) {
+            return {
+                texto: limparTextoMoodle(candidato),
+                datetime: candidato.getAttribute('datetime') || '',
+                timestamp: candidato.getAttribute('data-timestamp') || ''
+            };
+        }
+
+        const celulaAutor = row.querySelector('td.author, .author');
+        return {
+            texto: celulaAutor ? limparTextoMoodle(celulaAutor) : '',
+            datetime: '',
+            timestamp: ''
+        };
+    }
+
+    function extrairDiscussoesDeDocForum(doc) {
+        if (!doc) return [];
+        const rows = Array.from(
+            doc.querySelectorAll('tr[data-region="discussion-list-item"], table.discussion-list tbody tr[data-discussionid]')
+        );
+        const forumIdFallback = Number(
+            (doc.querySelector('[data-forumid]') && doc.querySelector('[data-forumid]').getAttribute('data-forumid')) || 0
+        );
+
+        const lista = [];
+        const vistos = new Set();
+
+        rows.forEach(row => {
+            const lockToggle = row.querySelector('[data-action="toggle"][data-type="lock-toggle"], [data-type="lock-toggle"]');
+            let discussionId = Number(row.getAttribute('data-discussionid') || (lockToggle && lockToggle.getAttribute('data-discussionid')) || 0);
+            if (!discussionId) {
+                const linkDiscId = row.querySelector('a[href*="discuss.php"]');
+                const mDisc = linkDiscId ? (linkDiscId.getAttribute('href') || '').match(/[?&]d=(\d+)/i) : null;
+                if (mDisc) discussionId = parseInt(mDisc[1], 10);
+            }
+            if (!discussionId || vistos.has(discussionId)) return;
+            vistos.add(discussionId);
+
+            const forumId = Number(
+                row.getAttribute('data-forumid') ||
+                (lockToggle && lockToggle.getAttribute('data-forumid')) ||
+                forumIdFallback ||
+                0
+            );
+
+            const linkTitulo = row.querySelector(
+                'th.topic a[href*="discuss.php"], td.topic a[href*="discuss.php"], .topic a[href], a[href*="discuss.php?d="]'
+            );
+            const titulo = (limparTextoMoodle(linkTitulo) || `Discussão #${discussionId}`).trim();
+
+            const rawCriacao = extrairElementoDataCriacaoLinhaForum(row);
+            const parsedData = parsearDataCriacaoDiscussaoMoodle(
+                rawCriacao.texto,
+                rawCriacao.datetime,
+                rawCriacao.timestamp
+            );
+            let createdTimestamp = Number(String(rawCriacao.timestamp || '').trim());
+            if (!Number.isFinite(createdTimestamp) || createdTimestamp <= 0) createdTimestamp = 0;
+
+            const celulaGrupo = row.querySelector('td.group, .group[class~="group"], [data-region="discussion-group"]');
+            let grupoNome = celulaGrupo ? (limparTextoMoodle(celulaGrupo) || '').trim() : '';
+            if (celulaGrupo && !grupoNome) {
+                const elGrupo = celulaGrupo.querySelector('[title], [aria-label], img[alt]');
+                if (elGrupo) {
+                    grupoNome = (
+                        elGrupo.getAttribute('title') ||
+                        elGrupo.getAttribute('aria-label') ||
+                        elGrupo.getAttribute('alt') ||
+                        ''
+                    ).trim();
+                }
+            }
+            let turmaCodigo = '';
+            let turmaTurno = '';
+            if (grupoNome) {
+                const infoGrupo = detectarTurnoTurmaForum([grupoNome]);
+                if (infoGrupo) {
+                    turmaCodigo = infoGrupo.codigo || '';
+                    turmaTurno = infoGrupo.turno || '';
+                }
+                if (!turmaCodigo) {
+                    const codigosGrupo = extrairCodigosDeTexto(grupoNome);
+                    if (codigosGrupo.length > 0) {
+                        turmaCodigo = codigosGrupo[0];
+                        turmaTurno = REGEX_MANHA.test(turmaCodigo)
+                            ? 'manha'
+                            : (REGEX_TARDE.test(turmaCodigo) ? 'tarde' : '');
+                    }
+                }
+            }
+
+            const badgeLocked = row.querySelector('[data-region="locked-label"]');
+            const badgeVisivel = Boolean(
+                badgeLocked &&
+                !badgeLocked.hasAttribute('hidden') &&
+                !badgeLocked.classList.contains('hidden') &&
+                !badgeLocked.classList.contains('d-none')
+            );
+            const iconLocked = row.querySelector('[data-region="locked-icon"]:not(.hidden):not(.d-none)');
+
+            const timedLabel = row.querySelector('[data-region="timed-label"]');
+            const temPrazo = Boolean(
+                timedLabel &&
+                !timedLabel.hasAttribute('hidden') &&
+                !timedLabel.classList.contains('hidden') &&
+                !timedLabel.classList.contains('d-none')
+            );
+
+            let jaBloqueada = badgeVisivel || Boolean(iconLocked);
+            let podeBloquear = false;
+
+            if (lockToggle) {
+                const rawState = (lockToggle.getAttribute('data-state') || '').trim();
+                const stateNum = Number(rawState);
+                const txtAcao = normalizarTextoComparacaoForum(
+                    `${limparTextoMoodle(lockToggle)} ${lockToggle.getAttribute('title') || ''}`
+                );
+                if ((Number.isFinite(stateNum) && stateNum > 0) || /\b(desbloquear|unlock)\b/.test(txtAcao)) {
+                    jaBloqueada = true;
+                }
+                podeBloquear = Boolean(forumId > 0 && discussionId > 0);
+            }
+
+            const turnoInfo = detectarTurnoDiscussaoForum(titulo, createdTimestamp);
+
+            lista.push({
+                discussionId,
+                forumId,
+                firstPostId: 0,
+                titulo,
+                grupoNome,
+                turmaCodigo,
+                turmaTurno,
+                dataISO: parsedData.dataISO,
+                dataTexto: parsedData.dataTexto,
+                createdTimestamp,
+                temPrazo,
+                turnoSugerido: turnoInfo.turno,
+                origemTurno: turnoInfo.origem,
+                horaPostagemTexto: turnoInfo.horaTexto,
+                jaBloqueada,
+                podeBloquear
+            });
+        });
+
+        return lista;
+    }
+
+    function classificarDiscussoesPorData(discussoes, dataRefISO) {
+        const paraBloquearOutrosDias = [];
+        const abertosDoDia = [];
+        const jaBloqueadasOutrosDias = [];
+        const jaBloqueadasDoDia = [];
+        const semPermissao = [];
+        const semData = [];
+
+        (discussoes || []).forEach(disc => {
+            if (!disc.dataISO) {
+                if (!disc.jaBloqueada) semData.push(disc);
+                return;
+            }
+            const ehDoDia = disc.dataISO === dataRefISO;
+            if (disc.jaBloqueada) {
+                if (ehDoDia) jaBloqueadasDoDia.push(disc);
+                else jaBloqueadasOutrosDias.push(disc);
+                return;
+            }
+            if (!disc.podeBloquear) {
+                semPermissao.push(disc);
+                return;
+            }
+            if (ehDoDia) {
+                abertosDoDia.push(disc);
+            } else {
+                paraBloquearOutrosDias.push(disc);
+            }
+        });
+
+        return {
+            paraBloquearOutrosDias,
+            abertosDoDia,
+            jaBloqueadasOutrosDias,
+            jaBloqueadasDoDia,
+            semPermissao,
+            semData
+        };
+    }
+
+    function atualizarLinhaDiscussaoDomBloqueada(discussionId, lockedTimestamp, docAlvo = document) {
+        if (!docAlvo || !discussionId) return;
+        const rows = docAlvo.querySelectorAll(
+            `[data-region="discussion-list-item"][data-discussionid="${discussionId}"], tr[data-discussionid="${discussionId}"]`
+        );
+        rows.forEach(row => {
+            const badge = row.querySelector('[data-region="locked-label"]');
+            if (badge) {
+                badge.removeAttribute('hidden');
+                badge.classList.remove('hidden', 'd-none');
+            }
+            const icon = row.querySelector('[data-region="locked-icon"]');
+            if (icon) {
+                icon.classList.remove('hidden', 'd-none');
+            }
+            const lockEl = row.querySelector('[data-type="lock-toggle"][data-action="toggle"], [data-type="lock-toggle"]');
+            if (lockEl) {
+                const ts = String(lockedTimestamp || Math.floor(Date.now() / 1000));
+                lockEl.setAttribute('data-state', ts);
+                lockEl.setAttribute('title', 'Clique para desbloquear esta discussão');
+                const spanTxt = lockEl.querySelector('.menu-action-text');
+                if (spanTxt) spanTxt.textContent = 'Desbloquear esta discussão';
+                if (window.jQuery) {
+                    try { window.jQuery(lockEl).data('state', Number(ts)); } catch (e) {}
+                }
+            }
+        });
+    }
+
+    function atualizarLinhaDiscussaoDomDesbloqueada(discussionId, docAlvo = document) {
+        if (!docAlvo || !discussionId) return;
+        const rows = docAlvo.querySelectorAll(
+            `[data-region="discussion-list-item"][data-discussionid="${discussionId}"], tr[data-discussionid="${discussionId}"]`
+        );
+        rows.forEach(row => {
+            const badge = row.querySelector('[data-region="locked-label"]');
+            if (badge) {
+                badge.setAttribute('hidden', '');
+                badge.classList.add('hidden', 'd-none');
+            }
+            const icon = row.querySelector('[data-region="locked-icon"]');
+            if (icon) {
+                icon.classList.add('hidden', 'd-none');
+            }
+            const lockEl = row.querySelector('[data-type="lock-toggle"][data-action="toggle"], [data-type="lock-toggle"]');
+            if (lockEl) {
+                lockEl.setAttribute('data-state', '0');
+                lockEl.setAttribute('title', 'Clique para bloquear esta discussão');
+                const spanTxt = lockEl.querySelector('.menu-action-text');
+                if (spanTxt) spanTxt.textContent = 'Bloquear esta discussão';
+                if (window.jQuery) {
+                    try { window.jQuery(lockEl).data('state', 0); } catch (e) {}
+                }
+            }
+        });
+    }
+
+    async function alterarBloqueioDiscussaoMoodleAjax(forumId, discussionId, bloquear, sesskey, originBase = window.location.origin, fetchImpl = fetch) {
+        if (!forumId || !discussionId) {
+            throw new Error('ID do fórum ou da discussão ausente.');
+        }
+        if (!sesskey) {
+            throw new Error('Sesskey do Moodle não encontrada.');
+        }
+
+        const urlAjax = `${originBase}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=mod_forum_set_lock_state`;
+        const payload = [{
+            index: 0,
+            methodname: 'mod_forum_set_lock_state',
+            args: {
+                forumid: Number(forumId),
+                discussionid: Number(discussionId),
+                // No Moodle: targetstate 0 = bloqueia (grava time()); 1 = desbloqueia (grava 0).
+                targetstate: bloquear ? 0 : 1
+            }
+        }];
+
+        const res = await fetchImpl(urlAjax, {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status} ao ${bloquear ? 'bloquear' : 'desbloquear'} discussão #${discussionId}`);
+        }
+        const json = await res.json();
+        if (!Array.isArray(json) || !json[0]) {
+            throw new Error('Resposta inválida do Moodle.');
+        }
+        if (json[0].error) {
+            const msg = (json[0].exception && json[0].exception.message) || json[0].error || `Erro ao ${bloquear ? 'bloquear' : 'desbloquear'} discussão.`;
+            throw new Error(msg);
+        }
+
+        const data = json[0].data || {};
+        const lockedTimestamp = bloquear
+            ? Number((data.times && data.times.locked) || Math.floor(Date.now() / 1000))
+            : 0;
+        return {
+            ok: true,
+            locked: bloquear,
+            lockedTimestamp
+        };
+    }
+
+    async function bloquearDiscussaoMoodleAjax(forumId, discussionId, sesskey, originBase = window.location.origin, fetchImpl = fetch) {
+        return alterarBloqueioDiscussaoMoodleAjax(forumId, discussionId, true, sesskey, originBase, fetchImpl);
+    }
+
+    async function desbloquearDiscussaoMoodleAjax(forumId, discussionId, sesskey, originBase = window.location.origin, fetchImpl = fetch) {
+        return alterarBloqueioDiscussaoMoodleAjax(forumId, discussionId, false, sesskey, originBase, fetchImpl);
+    }
+
+    function obterTituloForumDeDoc(doc, fallbackTitulo = 'Fórum') {
+        if (!doc) return fallbackTitulo;
+        const containerList = doc.querySelector('[id^="discussion-list-"][data-name]');
+        if (containerList) {
+            const nomeAttr = (containerList.getAttribute('data-name') || '').trim();
+            if (nomeAttr) return nomeAttr;
+        }
+        const titHeader = obterTituloDocumentoMoodle(doc);
+        if (titHeader) return titHeader;
+        const trilha = extrairTrilhaBreadcrumb(doc);
+        if (trilha.length > 0) return trilha[trilha.length - 1];
+        return fallbackTitulo;
+    }
+
+    function temPaginacaoForum(doc) {
+        if (!doc) return false;
+        return Boolean(
+            doc.querySelector('.pagination .page-item a[href], nav[aria-label] .pagination a[href], .paging a[href]')
+        );
+    }
+
+    async function carregarTodasDiscussoesDoForum(urlForum, docJaCarregado = null, sinalAbort = null) {
+        const mapaDisc = new Map();
+        const registrarLista = (lista) => {
+            (lista || []).forEach(d => {
+                if (d && d.discussionId && !mapaDisc.has(d.discussionId)) {
+                    mapaDisc.set(d.discussionId, d);
+                }
+            });
+        };
+
+        let sesskeyEncontrado = docJaCarregado ? obterSesskeyMoodle(docJaCarregado) : '';
+        let tituloForum = docJaCarregado ? obterTituloForumDeDoc(docJaCarregado) : '';
+
+        if (docJaCarregado) {
+            registrarLista(extrairDiscussoesDeDocForum(docJaCarregado));
+            if (!temPaginacaoForum(docJaCarregado)) {
+                return {
+                    titulo: tituloForum || 'Fórum Atual',
+                    sesskey: sesskeyEncontrado,
+                    discussoes: Array.from(mapaDisc.values())
+                };
+            }
+        }
+
+        // Busca com showall=1 para capturar todas as discussões de todas as páginas em 1 requisição
+        let docShowAll = null;
+        try {
+            const uShowAll = new URL(urlForum, window.location.origin);
+            uShowAll.hash = '';
+            uShowAll.searchParams.delete('page');
+            uShowAll.searchParams.delete('p');
+            uShowAll.searchParams.delete('s');
+            uShowAll.searchParams.set('showall', '1');
+
+            const resShowAll = await buscarDocumentoHtmlMoodle(uShowAll.href, sinalAbort);
+            docShowAll = resShowAll && resShowAll.doc;
+            if (docShowAll) {
+                if (!sesskeyEncontrado) sesskeyEncontrado = obterSesskeyMoodle(docShowAll);
+                if (!tituloForum) tituloForum = obterTituloForumDeDoc(docShowAll);
+                registrarLista(extrairDiscussoesDeDocForum(docShowAll));
+            }
+        } catch (e) {}
+
+        // Fallback caso o Moodle ainda tenha paginado mesmo com showall=1
+        const docPag = docShowAll || docJaCarregado;
+        if (docPag && temPaginacaoForum(docPag)) {
+            const linksPag = Array.from(
+                docPag.querySelectorAll('.pagination a[href], .paging a[href]')
+            );
+            const urlsPags = [];
+            const vistasPags = new Set();
+            linksPag.forEach(a => {
+                const href = a.getAttribute('href') || '';
+                const uNorm = normalizarUrlMoodle(href, urlForum);
+                if (!uNorm || vistasPags.has(uNorm) || !/[?&](page|p)=\d+/i.test(uNorm)) return;
+                vistasPags.add(uNorm);
+                urlsPags.push(uNorm);
+            });
+
+            for (let i = 0; i < urlsPags.length && i < 30; i++) {
+                if (sinalAbort && sinalAbort.aborted) break;
+                try {
+                    const { doc: dP } = await buscarDocumentoHtmlMoodle(urlsPags[i], sinalAbort);
+                    if (dP) {
+                        if (!sesskeyEncontrado) sesskeyEncontrado = obterSesskeyMoodle(dP);
+                        registrarLista(extrairDiscussoesDeDocForum(dP));
+                    }
+                } catch (e) {}
+            }
+        }
+
+        return {
+            titulo: tituloForum || 'Fórum',
+            sesskey: sesskeyEncontrado,
+            discussoes: Array.from(mapaDisc.values())
+        };
+    }
+
+    async function descobrirForunsAlvoNaPaginaAtual(sinalAbort = null) {
+        const ehForum =
+            /\/mod\/forum\/view\.php/i.test(window.location.pathname) ||
+            Boolean(document.querySelector('[id^="discussion-list-"], table.discussion-list, [data-region="discussion-list-item"]'));
+
+        if (ehForum) {
+            const tit = obterTituloForumDeDoc(document, 'Fórum Atual');
+            return {
+                modo: 'forum_atual',
+                foruns: [{
+                    tipo: identificarTipoForumAlvo(tit) || 'forum_atual',
+                    titulo: tit,
+                    url: window.location.href,
+                    docInicial: document
+                }]
+            };
+        }
+
+        const area = obterAreaPrincipalMoodle(document) || document.body;
+        const encontradosMap = new Map();
+        const adicionarLinks = (links) => {
+            (links || []).forEach(item => {
+                const chave = extrairChaveCanonicaForumUrl(item.url);
+                if (!encontradosMap.has(chave)) {
+                    encontradosMap.set(chave, item);
+                }
+            });
+        };
+
+        // 1. Links já carregados inline no curso
+        adicionarLinks(extrairLinksForunsAlvoDeDocCurso(document, window.location.href));
+
+        // 2. Tiles (format_tiles) não expandidos no DOM inicial
+        const tiles = Array.from(area.querySelectorAll('li.tile, .tile[data-section]'))
+            .filter(el => !elementoEstaOcultoNoMoodle(el) && !(el.parentElement && el.parentElement.closest('li.tile')));
+
+        const courseId = extrairCourseIdAtualMoodle();
+        const contextId = extrairContextIdDeDoc(document);
+        const sesskey = obterSesskeyMoodle(document);
+
+        if (tiles.length > 0 && courseId) {
+            const secNumsInline = new Set();
+            Array.from(area.querySelectorAll('li.section, .course-section, .delegated-section, .modtype_subsection, [data-region="section"]'))
+                .forEach((secEl, idx) => {
+                    if (elementoEstaOcultoNoMoodle(secEl)) return;
+                    const secAttr = secEl.getAttribute('data-section') || secEl.getAttribute('data-number') || '';
+                    const mId = (secEl.id || '').match(/^section-(\d+)$/i);
+                    const secNum = secAttr ? parseInt(secAttr, 10) : (mId ? parseInt(mId[1], 10) : idx);
+                    if (Number.isInteger(secNum) && secNum > 0 && secEl.querySelectorAll('li.activity, .activity-item').length > 0) {
+                        secNumsInline.add(secNum);
+                    }
+                });
+
+            for (const tileEl of tiles) {
+                if (sinalAbort && sinalAbort.aborted) break;
+                const secAttr = tileEl.getAttribute('data-section') || '';
+                const mIdTile = (tileEl.id || '').match(/^tile-(\d+)$/i);
+                const secNum = secAttr ? parseInt(secAttr, 10) : (mIdTile ? parseInt(mIdTile[1], 10) : null);
+                const trueSectionId = tileEl.getAttribute('data-true-sectionid') || tileEl.getAttribute('data-sectionid') || '';
+
+                if ((secNum && secNum > 0 && !secNumsInline.has(secNum)) || (!secNum && trueSectionId)) {
+                    const docTile = await buscarHtmlSecaoFormatTilesAjax(courseId, secNum, sesskey, sinalAbort, {
+                        contextId,
+                        trueSectionId
+                    });
+                    if (docTile) {
+                        if (secNum) secNumsInline.add(secNum);
+                        adicionarLinks(extrairLinksForunsAlvoDeDocCurso(docTile, window.location.href));
+                    }
+                }
+            }
+        }
+
+        const listaFinal = Array.from(encontradosMap.values());
+        listaFinal.sort((a, b) => {
+            if (a.tipo === b.tipo) return 0;
+            return a.tipo === 'abertura' ? -1 : 1;
+        });
+
+        return {
+            modo: 'curso',
+            foruns: listaFinal
+        };
+    }
+
+    function abrirGerenciadorForuns({
+        dataRefISO,
+        dataRefBR,
+        itens,
+        sesskey,
+        modoInicial = 'bloquear',
+        aoAtualizarStatusPainel
+    }) {
+        const existente = document.getElementById('dema-modal-gerenciador-foruns');
+        if (existente) existente.remove();
+
+        const chaveItem = (it) => `${it.forumId}:${it.discussionId}`;
+        const todos = (itens || [])
+            .filter(it => it && it.forumId && it.discussionId)
+            .map(it => {
+                let infoTurma = null;
+                if (it.turmaCodigo) {
+                    infoTurma = {
+                        codigo: it.turmaCodigo,
+                        turno: it.turmaTurno || (REGEX_MANHA.test(it.turmaCodigo) ? 'manha' : (REGEX_TARDE.test(it.turmaCodigo) ? 'tarde' : ''))
+                    };
+                } else if (it.turmaTurno) {
+                    infoTurma = { codigo: '', turno: it.turmaTurno };
+                } else {
+                    infoTurma = detectarTurnoTurmaForum([it.grupoNome, it.titulo, it.nomeForum, it.cursoNome, it.turmaPagina]);
+                }
+                return Object.assign({}, it, {
+                    jaBloqueada: Boolean(it.jaBloqueada),
+                    podeBloquear: Boolean(it.podeBloquear),
+                    turmaCodigo: infoTurma ? (infoTurma.codigo || '') : '',
+                    turmaTurno: infoTurma ? (infoTurma.turno || '') : ''
+                });
+            });
+
+        const turmasDisponiveis = [];
+        const mapaTurmas = new Map();
+        todos.forEach(it => {
+            if (!it.turmaCodigo) return;
+            if (!mapaTurmas.has(it.turmaCodigo)) {
+                mapaTurmas.set(it.turmaCodigo, { codigo: it.turmaCodigo, turno: it.turmaTurno, total: 0 });
+                turmasDisponiveis.push(mapaTurmas.get(it.turmaCodigo));
+            }
+            mapaTurmas.get(it.turmaCodigo).total++;
+        });
+        turmasDisponiveis.sort((a, b) => String(a.codigo).localeCompare(String(b.codigo), 'pt-BR'));
+        const totalSemTurma = todos.filter(it => !it.turmaCodigo).length;
+
+        const estadoPorChave = new Map();
+        let filtroAtivo = modoInicial === 'desbloquear' ? 'bloqueados' : 'outros_dias';
+        let filtroTurmaAtivo = 'todas';
+        let emCurso = false;
+
+        todos.forEach(it => {
+            const selecionar = modoInicial === 'desbloquear'
+                ? it.jaBloqueada
+                : (!it.jaBloqueada && Boolean(it.dataISO) && it.dataISO !== dataRefISO);
+            estadoPorChave.set(chaveItem(it), { selecionado: selecionar });
+        });
+
+        const overlay = document.createElement('div');
+        overlay.id = 'dema-modal-gerenciador-foruns';
+        overlay.style.cssText = `
+            position: fixed; inset: 0; z-index: 100001;
+            background: rgba(15, 23, 42, 0.62);
+            display: flex; align-items: center; justify-content: center;
+            padding: 16px; box-sizing: border-box;
+        `;
+
+        const modal = document.createElement('div');
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.style.cssText = `
+            width: 100%; max-width: 680px; max-height: 90vh;
+            background: #ffffff; border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.32);
+            display: flex; flex-direction: column; overflow: hidden;
+            font-family: Arial, sans-serif; color: #1e293b;
+        `;
+
+        const topBar = document.createElement('div');
+        topBar.style.cssText = 'background:#0f172a; color:#ffffff; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px;';
+
+        const topTitle = document.createElement('strong');
+        topTitle.style.cssText = 'font-size:14px;';
+        topTitle.textContent = `🔐 Bloquear / Desbloquear Fóruns • ${dataRefBR}`;
+        topBar.appendChild(topTitle);
+
+        const btnX = document.createElement('button');
+        btnX.type = 'button';
+        btnX.textContent = '✕';
+        btnX.title = 'Fechar';
+        btnX.style.cssText = 'background:rgba(255,255,255,0.18); color:#fff; border:none; border-radius:6px; cursor:pointer; font-size:13px; font-weight:bold; padding:4px 8px;';
+        topBar.appendChild(btnX);
+        modal.appendChild(topBar);
+
+        const body = document.createElement('div');
+        body.style.cssText = 'padding:16px; display:flex; flex-direction:column; gap:10px; overflow-y:auto;';
+        modal.appendChild(body);
+
+        const infoBox = document.createElement('div');
+        infoBox.style.cssText = 'background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 12px; font-size:12px; color:#1e3a8a; line-height:1.45;';
+        infoBox.textContent = 'Escolha abaixo quais tópicos deseja bloquear ou desbloquear. Para bloquear, os tópicos de outros dias já vêm marcados; os do dia ficam desmarcados. Para desbloquear, os tópicos bloqueados já vêm marcados.';
+        body.appendChild(infoBox);
+
+        const boxResumo = document.createElement('div');
+        boxResumo.style.cssText = 'font-size:11.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:7px 10px; line-height:1.45;';
+        body.appendChild(boxResumo);
+
+        const barraFiltros = document.createElement('div');
+        barraFiltros.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+        body.appendChild(barraFiltros);
+
+        const barraTurmas = document.createElement('div');
+        barraTurmas.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px; color:#334155; background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:6px 10px;';
+        const lblTurma = document.createElement('span');
+        lblTurma.textContent = '🏷️ Turma:';
+        lblTurma.style.cssText = 'font-weight:bold; color:#0f172a;';
+        const selectTurma = document.createElement('select');
+        selectTurma.style.cssText = 'border:1px solid #cbd5e1; border-radius:6px; padding:4px 6px; font-size:11.5px; background:#ffffff; color:#0f172a; max-width:100%;';
+        selectTurma.title = 'Filtra os tópicos pela turma (M = Manhã / V = Tarde)';
+        barraTurmas.appendChild(lblTurma);
+        barraTurmas.appendChild(selectTurma);
+        if (turmasDisponiveis.length === 0) {
+            const dicaTurma = document.createElement('span');
+            dicaTurma.style.cssText = 'font-size:10.5px; color:#b45309; line-height:1.4;';
+            dicaTurma.textContent = 'Não foi possível ler a turma: verifique se a coluna Grupo do fórum está visível ou selecione a turma no filtro de grupos (topo da página) e abra a lista novamente.';
+            barraTurmas.appendChild(dicaTurma);
+        }
+        body.appendChild(barraTurmas);
+
+        const renderizarFiltroTurmas = () => {
+            selectTurma.innerHTML = '';
+            const opTodas = document.createElement('option');
+            opTodas.value = 'todas';
+            opTodas.textContent = `Todas as turmas (${todos.length})`;
+            selectTurma.appendChild(opTodas);
+            turmasDisponiveis.forEach(t => {
+                const op = document.createElement('option');
+                op.value = t.codigo;
+                const sufixoTurno = t.turno === 'manha' ? ' (M — Manhã)' : (t.turno === 'tarde' ? ' (V — Tarde)' : '');
+                op.textContent = `${t.codigo}${sufixoTurno} — ${t.total} tópico(s)`;
+                selectTurma.appendChild(op);
+            });
+            if (totalSemTurma > 0) {
+                const op = document.createElement('option');
+                op.value = 'sem_turma';
+                op.textContent = `Sem turma identificada (${totalSemTurma})`;
+                selectTurma.appendChild(op);
+            }
+            selectTurma.value = filtroTurmaAtivo;
+        };
+        renderizarFiltroTurmas();
+
+        selectTurma.addEventListener('change', () => {
+            if (emCurso) return;
+            filtroTurmaAtivo = selectTurma.value || 'todas';
+            renderizarLista();
+        });
+
+        const barraSelecao = document.createElement('div');
+        barraSelecao.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; color:#475569;';
+        const lblContagem = document.createElement('span');
+        const boxBotoesSel = document.createElement('div');
+        boxBotoesSel.style.cssText = 'display:flex; gap:6px;';
+        const btnMarcarTodos = document.createElement('button');
+        btnMarcarTodos.type = 'button';
+        btnMarcarTodos.textContent = 'Marcar visíveis';
+        btnMarcarTodos.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;';
+        const btnDesmarcarTodos = document.createElement('button');
+        btnDesmarcarTodos.type = 'button';
+        btnDesmarcarTodos.textContent = 'Desmarcar';
+        btnDesmarcarTodos.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;';
+        boxBotoesSel.appendChild(btnMarcarTodos);
+        boxBotoesSel.appendChild(btnDesmarcarTodos);
+        barraSelecao.appendChild(lblContagem);
+        barraSelecao.appendChild(boxBotoesSel);
+        body.appendChild(barraSelecao);
+
+        const listaContainer = document.createElement('div');
+        listaContainer.style.cssText = 'display:flex; flex-direction:column; gap:6px; max-height:340px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; padding:8px; background:#f8fafc;';
+        body.appendChild(listaContainer);
+
+        const boxResultado = document.createElement('div');
+        boxResultado.style.cssText = 'display:none; border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.45;';
+        body.appendChild(boxResultado);
+
+        const footer = document.createElement('div');
+        footer.style.cssText = 'padding:12px 16px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;';
+        modal.appendChild(footer);
+
+        const btnFechar = document.createElement('button');
+        btnFechar.type = 'button';
+        btnFechar.textContent = 'Fechar';
+        btnFechar.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:7px; padding:9px 14px; font-size:12px; font-weight:bold; cursor:pointer;';
+
+        const btnBloquear = document.createElement('button');
+        btnBloquear.type = 'button';
+        btnBloquear.style.cssText = 'background:#b91c1c; color:#ffffff; border:none; border-radius:7px; padding:9px 14px; font-size:12px; font-weight:bold; cursor:pointer;';
+
+        const btnDesbloquear = document.createElement('button');
+        btnDesbloquear.type = 'button';
+        btnDesbloquear.style.cssText = 'background:#0f766e; color:#ffffff; border:none; border-radius:7px; padding:9px 14px; font-size:12px; font-weight:bold; cursor:pointer;';
+
+        footer.appendChild(btnFechar);
+        footer.appendChild(btnBloquear);
+        footer.appendChild(btnDesbloquear);
+
+        const contar = (fn) => todos.filter(fn).length;
+
+        const combinaTurma = (it) => {
+            if (filtroTurmaAtivo === 'todas') return true;
+            if (filtroTurmaAtivo === 'sem_turma') return !it.turmaCodigo;
+            return it.turmaCodigo === filtroTurmaAtivo;
+        };
+
+        const obterVisiveis = () => {
+            const porStatus = (() => {
+                if (filtroAtivo === 'abertos') return todos.filter(it => !it.jaBloqueada);
+                if (filtroAtivo === 'bloqueados') return todos.filter(it => it.jaBloqueada);
+                if (filtroAtivo === 'do_dia') return todos.filter(it => it.dataISO === dataRefISO);
+                if (filtroAtivo === 'outros_dias') return todos.filter(it => it.dataISO && it.dataISO !== dataRefISO);
+                return todos;
+            })();
+            return porStatus.filter(combinaTurma);
+        };
+
+        const obterSelecionadosAcao = (bloquear) => todos.filter(it => {
+            const st = estadoPorChave.get(chaveItem(it));
+            if (!st || !st.selecionado || !it.podeBloquear) return false;
+            return bloquear ? !it.jaBloqueada : it.jaBloqueada;
+        });
+
+        const atualizarContadores = () => {
+            const abertos = contar(it => !it.jaBloqueada);
+            const bloqueados = contar(it => it.jaBloqueada);
+            const doDia = contar(it => it.dataISO === dataRefISO);
+            const outrosDias = contar(it => it.dataISO && it.dataISO !== dataRefISO);
+            boxResumo.textContent = `📚 ${todos.length} tópico(s) encontrado(s) • 🏷️ ${turmasDisponiveis.length} turma(s)${totalSemTurma > 0 ? ` + ${totalSemTurma} sem turma` : ''} • 🔓 ${abertos} aberto(s) • 🔒 ${bloqueados} bloqueado(s) • 📅 ${doDia} do dia ${dataRefBR} • 🗓️ ${outrosDias} de outros dias`;
+            const visiveis = obterVisiveis();
+            const selVisiveis = visiveis.filter(it => {
+                const st = estadoPorChave.get(chaveItem(it));
+                return st && st.selecionado;
+            }).length;
+            lblContagem.textContent = `${selVisiveis} de ${visiveis.length} selecionado(s) nesta visão`;
+            const selAbertos = obterSelecionadosAcao(true).length;
+            const selBloqueados = obterSelecionadosAcao(false).length;
+            btnBloquear.textContent = `🔒 Bloquear selecionados (${selAbertos})`;
+            btnDesbloquear.textContent = `🔓 Desbloquear selecionados (${selBloqueados})`;
+            btnBloquear.disabled = emCurso || selAbertos === 0;
+            btnDesbloquear.disabled = emCurso || selBloqueados === 0;
+            btnBloquear.style.opacity = btnBloquear.disabled ? '0.5' : '1';
+            btnDesbloquear.style.opacity = btnDesbloquear.disabled ? '0.5' : '1';
+        };
+
+        const renderizarFiltros = () => {
+            barraFiltros.innerHTML = '';
+            const opcoes = [
+                { id: 'todos', rotulo: `🌐 Todos (${todos.length})` },
+                { id: 'abertos', rotulo: `🔓 Abertos (${contar(it => !it.jaBloqueada)})` },
+                { id: 'bloqueados', rotulo: `🔒 Bloqueados (${contar(it => it.jaBloqueada)})` },
+                { id: 'do_dia', rotulo: `📅 Do dia ${dataRefBR} (${contar(it => it.dataISO === dataRefISO)})` },
+                { id: 'outros_dias', rotulo: `🗓️ Outros dias (${contar(it => it.dataISO && it.dataISO !== dataRefISO)})` }
+            ];
+            opcoes.forEach(op => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = op.rotulo;
+                const ativo = filtroAtivo === op.id;
+                b.style.cssText = ativo
+                    ? 'background:#0f172a; color:#fff; border:1px solid #0f172a; border-radius:999px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;'
+                    : 'background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:999px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;';
+                b.addEventListener('click', () => {
+                    if (emCurso) return;
+                    filtroAtivo = op.id;
+                    renderizarFiltros();
+                    renderizarLista();
+                });
+                barraFiltros.appendChild(b);
+            });
+        };
+
+        const renderizarLista = () => {
+            listaContainer.innerHTML = '';
+            const visiveis = obterVisiveis();
+            if (visiveis.length === 0) {
+                const vazio = document.createElement('div');
+                vazio.style.cssText = 'padding:16px; text-align:center; font-size:12.5px; color:#475569;';
+                vazio.textContent = todos.length === 0
+                    ? 'Nenhum tópico encontrado nos fóruns de Abertura/Encerramento.'
+                    : (filtroTurmaAtivo !== 'todas'
+                        ? 'Nenhum tópico desta turma neste filtro. Troque a turma ou a aba acima.'
+                        : 'Nenhum tópico neste filtro. Troque de aba acima para ver os demais.');
+                listaContainer.appendChild(vazio);
+                atualizarContadores();
+                return;
+            }
+
+            visiveis.forEach(item => {
+                const chave = chaveItem(item);
+                const st = estadoPorChave.get(chave);
+                const dtPost = extrairDadosDataISO(item.dataISO);
+                const dataBrItem = dtPost
+                    ? `${String(dtPost.dia).padStart(2, '0')}/${String(dtPost.mes).padStart(2, '0')}/${dtPost.ano}`
+                    : (item.dataTexto || 'sem data');
+                const infoTurma = (item.turmaCodigo || item.turmaTurno)
+                    ? { turno: item.turmaTurno || 'manha', codigo: item.turmaCodigo || '' }
+                    : null;
+
+                const card = document.createElement('div');
+                card.style.cssText = `background:#ffffff; border:1px solid ${item.jaBloqueada ? '#fca5a5' : '#cbd5e1'}; border-left:4px solid ${item.jaBloqueada ? '#dc2626' : '#16a34a'}; border-radius:7px; padding:8px 10px; display:flex; align-items:flex-start; gap:8px;`;
+
+                const chk = document.createElement('input');
+                chk.type = 'checkbox';
+                chk.checked = Boolean(st && st.selecionado);
+                chk.disabled = !item.podeBloquear;
+                chk.style.marginTop = '3px';
+                chk.addEventListener('change', () => {
+                    if (st) st.selecionado = chk.checked;
+                    atualizarContadores();
+                });
+
+                const infoTxt = document.createElement('div');
+                infoTxt.style.cssText = 'display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;';
+
+                const titRow = document.createElement('div');
+                titRow.style.cssText = 'font-size:12px; font-weight:bold; color:#0f172a; word-break:break-word;';
+                titRow.textContent = `[${item.nomeForum || 'Fórum'}] ${item.titulo}`;
+                if (infoTurma) {
+                    const tag = document.createElement('span');
+                    tag.textContent = infoTurma.turno === 'manha' ? ' M ' : ' V ';
+                    tag.title = infoTurma.codigo || `Turma do turno ${infoTurma.turno === 'manha' ? 'Manhã' : 'Tarde'}`;
+                    tag.style.cssText = infoTurma.turno === 'manha'
+                        ? 'display:inline-block; margin-left:5px; background:#dbeafe; color:#1e40af; border:1px solid #bfdbfe; border-radius:4px; padding:0 5px; font-size:10px; font-weight:800;'
+                        : 'display:inline-block; margin-left:5px; background:#ffedd5; color:#c2410c; border:1px solid #fed7aa; border-radius:4px; padding:0 5px; font-size:10px; font-weight:800;';
+                    titRow.appendChild(tag);
+                }
+
+                const subRow = document.createElement('div');
+                subRow.style.cssText = 'font-size:11px; color:#475569; line-height:1.4;';
+                const partes = [
+                    `📅 ${dataBrItem}`,
+                    item.jaBloqueada ? '🔒 Bloqueado' : '🔓 Aberto',
+                    item.dataISO === dataRefISO ? '• Hoje' : '• Outro dia'
+                ];
+                subRow.textContent = partes.join(' ');
+
+                const turmaSpan = document.createElement('span');
+                if (item.turmaCodigo) {
+                    turmaSpan.style.cssText = `margin-left:4px; font-weight:bold; color:${item.turmaTurno === 'tarde' ? '#c2410c' : '#1e40af'};`;
+                    turmaSpan.textContent = `• 🏷️ Turma: ${item.turmaCodigo}${item.turmaTurno ? ` (${item.turmaTurno === 'manha' ? 'M — Manhã' : 'V — Tarde'})` : ''}`;
+                } else if (item.turmaTurno) {
+                    turmaSpan.style.cssText = `margin-left:4px; font-weight:bold; color:${item.turmaTurno === 'tarde' ? '#c2410c' : '#1e40af'};`;
+                    turmaSpan.textContent = `• 🏷️ Turma: ${item.turmaTurno === 'manha' ? 'Manhã (M)' : 'Tarde (V)'} — código não identificado`;
+                } else {
+                    turmaSpan.style.cssText = 'margin-left:4px; color:#64748b;';
+                    turmaSpan.textContent = '• 🏷️ Turma: não identificada';
+                }
+                subRow.appendChild(turmaSpan);
+
+                if (!item.podeBloquear) {
+                    const semPerm = document.createElement('span');
+                    semPerm.textContent = ' • ⚠️ sem permissão para alterar';
+                    subRow.appendChild(semPerm);
+                }
+
+                infoTxt.appendChild(titRow);
+                infoTxt.appendChild(subRow);
+                card.appendChild(chk);
+                card.appendChild(infoTxt);
+                listaContainer.appendChild(card);
+            });
+
+            atualizarContadores();
+        };
+
+        btnMarcarTodos.addEventListener('click', () => {
+            if (emCurso) return;
+            obterVisiveis().forEach(it => {
+                if (!it.podeBloquear) return;
+                const st = estadoPorChave.get(chaveItem(it));
+                if (st) st.selecionado = true;
+            });
+            renderizarLista();
+        });
+
+        btnDesmarcarTodos.addEventListener('click', () => {
+            if (emCurso) return;
+            obterVisiveis().forEach(it => {
+                const st = estadoPorChave.get(chaveItem(it));
+                if (st) st.selecionado = false;
+            });
+            renderizarLista();
+        });
+
+        const mostrarResultado = (texto, erro = false) => {
+            boxResultado.style.display = 'block';
+            boxResultado.style.background = erro ? '#fef2f2' : '#f0fdf4';
+            boxResultado.style.border = erro ? '1px solid #ef4444' : '1px solid #22c55e';
+            boxResultado.style.color = erro ? '#7f1d1d' : '#14532d';
+            boxResultado.textContent = texto;
+        };
+
+        const executarAcao = async (bloquear) => {
+            if (emCurso) return;
+            const alvos = obterSelecionadosAcao(bloquear);
+            if (alvos.length === 0) return;
+
+            emCurso = true;
+            btnX.disabled = true;
+            btnFechar.disabled = true;
+            btnMarcarTodos.disabled = true;
+            btnDesmarcarTodos.disabled = true;
+            btnBloquear.disabled = true;
+            btnDesbloquear.disabled = true;
+
+            let ok = 0;
+            const erros = [];
+            for (let i = 0; i < alvos.length; i++) {
+                const item = alvos[i];
+                if (!item.podeBloquear) continue;
+                const rotulo = bloquear ? 'Bloqueando' : 'Desbloqueando';
+                btnBloquear.textContent = bloquear ? `⏳ ${rotulo} ${i + 1}/${alvos.length}...` : btnBloquear.textContent;
+                btnDesbloquear.textContent = !bloquear ? `⏳ ${rotulo} ${i + 1}/${alvos.length}...` : btnDesbloquear.textContent;
+                if (typeof aoAtualizarStatusPainel === 'function') {
+                    const perc = Math.round(((i + 1) / alvos.length) * 100);
+                    aoAtualizarStatusPainel('executando', `🔐 ${rotulo} (${i + 1}/${alvos.length})...`, item.titulo, perc);
+                }
+                try {
+                    const res = bloquear
+                        ? await bloquearDiscussaoMoodleAjax(item.forumId, item.discussionId, sesskey)
+                        : await desbloquearDiscussaoMoodleAjax(item.forumId, item.discussionId, sesskey);
+                    item.jaBloqueada = bloquear;
+                    if (bloquear) {
+                        atualizarLinhaDiscussaoDomBloqueada(item.discussionId, res.lockedTimestamp, document);
+                    } else {
+                        atualizarLinhaDiscussaoDomDesbloqueada(item.discussionId, document);
+                    }
+                    const st = estadoPorChave.get(chaveItem(item));
+                    if (st) st.selecionado = false;
+                    ok++;
+                } catch (err) {
+                    erros.push(`${item.titulo}: ${(err && err.message) || 'Falha'}`);
+                }
+            }
+
+            emCurso = false;
+            btnX.disabled = false;
+            btnFechar.disabled = false;
+            btnMarcarTodos.disabled = false;
+            btnDesmarcarTodos.disabled = false;
+            renderizarFiltros();
+            renderizarLista();
+
+            const msg = erros.length > 0
+                ? `⚠️ ${ok} tópico(s) ${bloquear ? 'bloqueado(s)' : 'desbloqueado(s)'}, ${erros.length} falha(s): ${erros.slice(0, 3).join(' | ')}`
+                : `✅ ${ok} tópico(s) ${bloquear ? 'bloqueado(s)' : 'desbloqueado(s)'} com sucesso.`;
+            mostrarResultado(msg, erros.length > 0);
+
+            if (typeof aoAtualizarStatusPainel === 'function') {
+                aoAtualizarStatusPainel(
+                    erros.length > 0 ? 'erro' : 'sucesso',
+                    `🔐 ${bloquear ? 'Bloqueio' : 'Desbloqueio'} concluído (${ok})`,
+                    erros.length > 0 ? erros[0] : 'Estados atualizados no Moodle.',
+                    100
+                );
+            }
+        };
+
+        const onKeyDown = (ev) => {
+            if (ev && ev.key === 'Escape' && !emCurso) fecharModal();
+        };
+
+        const fecharModal = () => {
+            document.removeEventListener('keydown', onKeyDown);
+            overlay.remove();
+        };
+
+        btnX.addEventListener('click', () => { if (!emCurso) fecharModal(); });
+        btnFechar.addEventListener('click', () => { if (!emCurso) fecharModal(); });
+        overlay.addEventListener('click', (ev) => { if (ev.target === overlay && !emCurso) fecharModal(); });
+        document.addEventListener('keydown', onKeyDown);
+        btnBloquear.addEventListener('click', () => executarAcao(true));
+        btnDesbloquear.addEventListener('click', () => executarAcao(false));
+
+        renderizarFiltros();
+        renderizarLista();
+
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+    }
+
+    const HORARIOS_PRAZO_FORUM = Object.freeze({
+        manha: { label: 'Manhã (08:00–12:00)', curto: '08:00 às 12:00', inicioHora: 8, inicioMinuto: 0, fimHora: 12, fimMinuto: 0 },
+        tarde: { label: 'Tarde (14:00–18:00)', curto: '14:00 às 18:00', inicioHora: 14, inicioMinuto: 0, fimHora: 18, fimMinuto: 0 }
+    });
+    const CHAVE_AUTO_TURNO_POST_SESSION = 'dema_forum_auto_turno_post_v1';
+
+    function detectarTurnoDiscussaoForum(titulo, createdTimestamp = 0) {
+        const norm = normalizarTextoComparacaoForum(titulo);
+        const temManha = /\b(manha|matutino|matutina|mat)\b|\.\d+m\.|\.\d+m\b|\(\s*m\s*\)/.test(norm);
+        const temTarde = /\b(tarde|vespertino|vespertina|vesp|ves)\b|\.\d+v\.|\.\d+v\b|\(\s*v\s*\)|\(\s*t\s*\)/.test(norm);
+
+        let horaTexto = '';
+        const tsNum = Number(createdTimestamp || 0);
+        if (Number.isFinite(tsNum) && tsNum > 946684800 && tsNum < 4102444800) {
+            const dObj = new Date(tsNum * 1000);
+            horaTexto = `${String(dObj.getHours()).padStart(2, '0')}:${String(dObj.getMinutes()).padStart(2, '0')}`;
+            if (temManha && !temTarde) return { turno: 'manha', origem: 'titulo', horaTexto };
+            if (temTarde && !temManha) return { turno: 'tarde', origem: 'titulo', horaTexto };
+            return {
+                turno: dObj.getHours() < 13 ? 'manha' : 'tarde',
+                origem: 'horario',
+                horaTexto
+            };
+        }
+
+        if (temManha && !temTarde) return { turno: 'manha', origem: 'titulo', horaTexto: '' };
+        if (temTarde && !temManha) return { turno: 'tarde', origem: 'titulo', horaTexto: '' };
+        return { turno: 'manha', origem: 'padrao', horaTexto: '' };
+    }
+
+    // Identifica o turno pelo código da turma (ex.: 3872.APC01.2M.104 / ...2V.104)
+    // e, como apoio, por palavras explícitas de turno no título/fórum/curso.
+    function detectarTurnoTurmaForum(textos) {
+        const lista = Array.isArray(textos) ? textos : [textos];
+        const bruto = lista.filter(Boolean).map(t => String(t)).join(' | ').trim();
+        if (!bruto) return null;
+
+        const codigos = extrairCodigosDeTexto(bruto);
+        for (let i = 0; i < codigos.length; i++) {
+            const cod = codigos[i];
+            if (REGEX_MANHA.test(cod)) return { turno: 'manha', codigo: cod, origem: 'turma' };
+            if (REGEX_TARDE.test(cod)) return { turno: 'tarde', codigo: cod, origem: 'turma' };
+        }
+
+        const norm = normalizarTextoComparacaoForum(bruto);
+        if (/\b(manha|matutino|matutina)\b|\.\d+m\./.test(norm)) {
+            return { turno: 'manha', codigo: '', origem: 'turma_texto' };
+        }
+        if (/\b(tarde|vespertino|vespertina)\b|\.\d+v\./.test(norm)) {
+            return { turno: 'tarde', codigo: '', origem: 'turma_texto' };
+        }
+        return null;
+    }
+
+    function extrairDadosDataISO(dataISO) {
+        const m = String(dataISO || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        return validarDataCalendarioMoodle(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10));
+    }
+
+    async function buscarMetadadosDiscussoesForumAjax(forumId, sesskey, originBase = window.location.origin, fetchImpl = fetch) {
+        const mapa = new Map();
+        if (!forumId || !sesskey) return mapa;
+        try {
+            const urlAjax = `${originBase}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=mod_forum_get_forum_discussions`;
+            const res = await fetchImpl(urlAjax, {
+                method: 'POST',
+                credentials: 'include',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify([{
+                    index: 0,
+                    methodname: 'mod_forum_get_forum_discussions',
+                    args: {
+                        forumid: Number(forumId),
+                        sortorder: -1,
+                        page: -1,
+                        perpage: 0,
+                        groupid: 0
+                    }
+                }])
+            });
+            if (!res.ok) return mapa;
+            const json = await res.json();
+            const list = json && Array.isArray(json) && json[0] && !json[0].error && json[0].data && json[0].data.discussions;
+            if (!Array.isArray(list)) return mapa;
+            list.forEach(d => {
+                const discId = Number(d && d.discussion);
+                const postId = Number(d && d.id);
+                if (!discId) return;
+                const timestart = Number(d.timestart || 0);
+                const timeend = Number(d.timeend || 0);
+                mapa.set(discId, {
+                    firstPostId: postId || 0,
+                    created: Number(d.created || 0),
+                    timestart,
+                    timeend,
+                    temPrazo: timestart > 0 || timeend > 0
+                });
+            });
+        } catch (e) {}
+        return mapa;
+    }
+
+    function atualizarLinhaDiscussaoDomComPrazo(discussionId, { ano, mes, dia, turno }, docAlvo = document) {
+        if (!docAlvo || !discussionId) return;
+        const cfg = HORARIOS_PRAZO_FORUM[turno] || HORARIOS_PRAZO_FORUM.manha;
+        const diaStr = `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`;
+        const textoPopover = `Início da exibição: ${diaStr}, ${String(cfg.inicioHora).padStart(2, '0')}:${String(cfg.inicioMinuto).padStart(2, '0')}<br>Fim da exibição: ${diaStr}, ${String(cfg.fimHora).padStart(2, '0')}:${String(cfg.fimMinuto).padStart(2, '0')}`;
+
+        const rows = docAlvo.querySelectorAll(
+            `[data-region="discussion-list-item"][data-discussionid="${discussionId}"], tr[data-discussionid="${discussionId}"]`
+        );
+        rows.forEach(row => {
+            let timedBtn = row.querySelector('[data-region="timed-label"]');
+            if (timedBtn) {
+                timedBtn.removeAttribute('hidden');
+                timedBtn.classList.remove('hidden', 'd-none');
+                timedBtn.setAttribute('data-content', textoPopover);
+                return;
+            }
+            const lockedBadge = row.querySelector('[data-region="locked-label"]');
+            const containerBadges =
+                (lockedBadge && lockedBadge.parentElement) ||
+                row.querySelector('th.topic .p-3 > div:last-child, th.topic > div > div:last-child, td.topic > div > div:last-child');
+            if (!containerBadges) return;
+
+            const spanWrap = docAlvo.createElement('span');
+            spanWrap.style.marginLeft = '4px';
+            timedBtn = docAlvo.createElement('button');
+            timedBtn.type = 'button';
+            timedBtn.className = 'btn badge bg-primary text-white rounded border-0';
+            timedBtn.setAttribute('data-region', 'timed-label');
+            timedBtn.setAttribute('data-content', textoPopover);
+            timedBtn.setAttribute('title', `Tópico com tempo determinado (${diaStr} • ${cfg.curto})`);
+            timedBtn.textContent = 'Com prazo';
+            spanWrap.appendChild(timedBtn);
+            containerBadges.appendChild(spanWrap);
+        });
+    }
+
+    function aplicarHorarioNoFormularioForumDOM(formEl, { ano, mes, dia, turno, disparoEventos = false }) {
+        if (!formEl) return { ok: false, erro: 'Formulário do fórum não encontrado.' };
+        const cfg = HORARIOS_PRAZO_FORUM[turno === 'tarde' ? 'tarde' : 'manha'];
+        const dtVal = validarDataCalendarioMoodle(Number(ano), Number(mes), Number(dia));
+        if (!dtVal) return { ok: false, erro: 'Data inválida para aplicar no formulário.' };
+
+        const seletoresCheck = {
+            timestart: formEl.querySelector('input[type="checkbox"][name="timestart[enabled]"]'),
+            timeend: formEl.querySelector('input[type="checkbox"][name="timeend[enabled]"]')
+        };
+        if (!formEl.querySelector('select[name="timestart[day]"]') || !formEl.querySelector('select[name="timeend[day]"]')) {
+            return { ok: false, erro: 'Campos "Período de exibição" (timestart/timeend) não estão disponíveis neste formulário.' };
+        }
+
+        if (disparoEventos) {
+            const fs = formEl.querySelector('#id_displayperiod');
+            if (fs && fs.classList.contains('collapsed')) {
+                const tog = fs.querySelector('a[aria-expanded="false"], .fheader');
+                if (tog && typeof tog.click === 'function') tog.click();
+            }
+        }
+
+        const definirGrupo = (prefixo, hora, minuto) => {
+            const chk = seletoresCheck[prefixo];
+            if (chk) {
+                chk.disabled = false;
+                chk.removeAttribute('disabled');
+                if (disparoEventos && !chk.checked && typeof chk.click === 'function') {
+                    chk.click();
+                }
+                chk.checked = true;
+                chk.setAttribute('checked', 'checked');
+                if (disparoEventos) {
+                    chk.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }
+
+            const valores = {
+                day: dtVal.dia,
+                month: dtVal.mes,
+                year: dtVal.ano,
+                hour: hora,
+                minute: minuto
+            };
+
+            Object.entries(valores).forEach(([campo, valNum]) => {
+                const sel = formEl.querySelector(`select[name="${prefixo}[${campo}]"]`);
+                if (!sel) return;
+                sel.disabled = false;
+                sel.removeAttribute('disabled');
+                const opts = Array.from(sel.options || []);
+                const alvoOp =
+                    opts.find(o => Number(o.value) === Number(valNum)) ||
+                    opts.find(o => String(o.value) === String(valNum));
+                if (alvoOp) {
+                    opts.forEach(o => { o.selected = false; o.removeAttribute('selected'); });
+                    alvoOp.selected = true;
+                    alvoOp.setAttribute('selected', 'selected');
+                    sel.value = alvoOp.value;
+                }
+                if (disparoEventos) {
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+
+            return { ...valores, enabled: true };
+        };
+
+        const startSet = definirGrupo('timestart', cfg.inicioHora, cfg.inicioMinuto);
+        const endSet = definirGrupo('timeend', cfg.fimHora, cfg.fimMinuto);
+        return {
+            ok: true,
+            turno: turno === 'tarde' ? 'tarde' : 'manha',
+            cfg,
+            dt: dtVal,
+            startSet,
+            endSet
+        };
+    }
+
+    function limparPrazoNoFormularioForumDOM(formEl) {
+        if (!formEl) return false;
+        ['timestart', 'timeend'].forEach(prefixo => {
+            const chk = formEl.querySelector(`input[type="checkbox"][name="${prefixo}[enabled]"]`);
+            if (chk) {
+                if (chk.checked && typeof chk.click === 'function') chk.click();
+                chk.checked = false;
+                chk.removeAttribute('checked');
+                chk.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
+        return true;
+    }
+
+    async function resolverPostIdEdicaoDiscussao(discussionId, firstPostIdConhecido, sesskey, originBase = window.location.origin, fetchImpl = fetch) {
+        if (Number(firstPostIdConhecido) > 0) return Number(firstPostIdConhecido);
+
+        if (sesskey && discussionId) {
+            try {
+                const urlAjax = `${originBase}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=mod_forum_get_discussion_posts`;
+                const res = await fetchImpl(urlAjax, {
+                    method: 'POST',
+                    credentials: 'include',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify([{
+                        index: 0,
+                        methodname: 'mod_forum_get_discussion_posts',
+                        args: { discussionid: Number(discussionId), sortby: 'created', sortdirection: 'ASC' }
+                    }])
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    const posts = json && Array.isArray(json) && json[0] && !json[0].error && json[0].data && json[0].data.posts;
+                    if (Array.isArray(posts) && posts.length > 0) {
+                        const raiz = posts.find(p => !p.parentid || p.parentid === 0) || posts[0];
+                        if (raiz && Number(raiz.id) > 0) return Number(raiz.id);
+                    }
+                }
+            } catch (e) {}
+        }
+
+        const urlDisc = `${originBase}/mod/forum/discuss.php?d=${encodeURIComponent(discussionId)}`;
+        const resHtml = await fetchImpl(urlDisc, { credentials: 'include', cache: 'no-store' });
+        if (!resHtml.ok) return 0;
+        const html = await resHtml.text();
+        const docDisc = new DOMParser().parseFromString(html, 'text/html');
+        const linkEdit = docDisc.querySelector('a[href*="mod/forum/post.php"][href*="edit="], a[href*="post.php?edit="]');
+        if (linkEdit) {
+            const mEdit = (linkEdit.getAttribute('href') || '').match(/[?&]edit=(\d+)/i);
+            if (mEdit) return parseInt(mEdit[1], 10);
+        }
+        return 0;
+    }
+
+    async function aplicarPrazoDiscussaoMoodle(item, turnoEscolhido, sesskey, originBase = window.location.origin, fetchImpl = fetch) {
+        if (!item || !item.discussionId) {
+            throw new Error('Discussão inválida.');
+        }
+        const dtPost = extrairDadosDataISO(item.dataISO);
+        if (!dtPost) {
+            throw new Error('Data de postagem não identificada para este tópico.');
+        }
+
+        const postId = await resolverPostIdEdicaoDiscussao(item.discussionId, item.firstPostId, sesskey, originBase, fetchImpl);
+        if (!postId) {
+            throw new Error('Não foi possível localizar o post inicial (link de edição) desta discussão.');
+        }
+
+        const urlEdit = `${originBase}/mod/forum/post.php?edit=${encodeURIComponent(postId)}`;
+        const resGet = await fetchImpl(urlEdit, { credentials: 'include', cache: 'no-store' });
+        if (!resGet.ok) {
+            throw new Error(`HTTP ${resGet.status} ao abrir edição do tópico #${item.discussionId}`);
+        }
+        const htmlEdit = await resGet.text();
+        const docEdit = new DOMParser().parseFromString(htmlEdit, 'text/html');
+        const form = docEdit.querySelector('form#mformforum, form[action*="post.php"]');
+        if (!form) {
+            const erroAlert = docEdit.querySelector('#region-main .alert-danger, .errormessage');
+            throw new Error((erroAlert && limparTextoMoodle(erroAlert)) || 'Formulário de edição indisponível (sem permissão de edição?).');
+        }
+
+        const resDom = aplicarHorarioNoFormularioForumDOM(form, {
+            ano: dtPost.ano,
+            mes: dtPost.mes,
+            dia: dtPost.dia,
+            turno: turnoEscolhido,
+            disparoEventos: false
+        });
+        if (!resDom.ok) {
+            throw new Error(resDom.erro);
+        }
+
+        const fd = new FormData(form);
+        fd.delete('cancel');
+        fd.delete('advancedadddiscussion');
+
+        const aplicarNoFormData = (prefixo, dadosSet) => {
+            fd.set(`${prefixo}[enabled]`, '1');
+            fd.set(`${prefixo}[day]`, String(dadosSet.day));
+            fd.set(`${prefixo}[month]`, String(dadosSet.month));
+            fd.set(`${prefixo}[year]`, String(dadosSet.year));
+            fd.set(`${prefixo}[hour]`, String(dadosSet.hour));
+            fd.set(`${prefixo}[minute]`, String(dadosSet.minute));
+        };
+        aplicarNoFormData('timestart', resDom.startSet);
+        aplicarNoFormData('timeend', resDom.endSet);
+
+        const btnSubmit = form.querySelector('input[name="submitbutton"], button[name="submitbutton"]');
+        fd.set('submitbutton', (btnSubmit && (btnSubmit.value || limparTextoMoodle(btnSubmit))) || 'Salvar mudanças');
+
+        const rawAction = form.getAttribute('action') || '/mod/forum/post.php';
+        let urlPost = `${originBase}/mod/forum/post.php`;
+        if (/^https?:\/\//i.test(rawAction)) {
+            urlPost = rawAction;
+        } else if (/^https?:\/\//i.test(urlEdit)) {
+            urlPost = new URL(rawAction, urlEdit).href;
+        } else {
+            urlPost = `${originBase}${rawAction.startsWith('/') ? '' : '/'}${rawAction}`;
+        }
+        const resPost = await fetchImpl(urlPost, {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            body: fd
+        });
+        if (!resPost.ok) {
+            throw new Error(`HTTP ${resPost.status} ao salvar prazo do tópico #${item.discussionId}`);
+        }
+
+        const htmlResp = await resPost.text();
+        const docResp = new DOMParser().parseFromString(htmlResp, 'text/html');
+        const erroForm = docResp.querySelector('form#mformforum .invalid-feedback:not(:empty), form#mformforum .error, #region-main .alert-danger');
+        const aindaEmPostEdit = /\/mod\/forum\/post\.php/i.test(String(resPost.url || '')) && Boolean(docResp.querySelector('form#mformforum'));
+        if (erroForm || aindaEmPostEdit) {
+            const msgErro = (erroForm && limparTextoMoodle(erroForm)) || 'Moodle recusou o salvamento do período de exibição.';
+            throw new Error(msgErro);
+        }
+
+        return {
+            ok: true,
+            postId,
+            ano: dtPost.ano,
+            mes: dtPost.mes,
+            dia: dtPost.dia,
+            turno: resDom.turno,
+            cfg: resDom.cfg
+        };
+    }
+
+    function abrirPopupPrazoForuns({
+        dataRefISO,
+        dataRefBR,
+        todosItens,
+        sesskey,
+        filtroTurmaInicial = 'todas',
+        aoAtualizarStatusPainel
+    }) {
+        const existente = document.getElementById('dema-modal-prazo-foruns');
+        if (existente) existente.remove();
+
+        const itensSemPrazo = (todosItens || [])
+            .filter(d => !d.temPrazo && Boolean(d.dataISO))
+            .map(d => {
+                let infoTurma = null;
+                if (d.turmaCodigo) {
+                    infoTurma = {
+                        codigo: d.turmaCodigo,
+                        turno: d.turmaTurno || (REGEX_MANHA.test(d.turmaCodigo) ? 'manha' : (REGEX_TARDE.test(d.turmaCodigo) ? 'tarde' : ''))
+                    };
+                } else if (d.turmaTurno) {
+                    infoTurma = { codigo: '', turno: d.turmaTurno };
+                } else {
+                    infoTurma = detectarTurnoTurmaForum([d.grupoNome, d.titulo, d.nomeForum, d.cursoNome, d.turmaPagina]);
+                }
+                const turnoBase = d.turnoSugerido === 'tarde' ? 'tarde' : 'manha';
+                return Object.assign({}, d, {
+                    turmaTurno: infoTurma ? (infoTurma.turno || '') : '',
+                    turmaCodigo: infoTurma ? (infoTurma.codigo || '') : '',
+                    turnoEfetivo: infoTurma ? (infoTurma.turno || turnoBase) : turnoBase
+                });
+            });
+        const itensSemPrazoNaData = itensSemPrazo.filter(d => d.dataISO === dataRefISO);
+        const itensSemPrazoAbertos = itensSemPrazo.filter(d => !d.jaBloqueada);
+
+        const overlay = document.createElement('div');
+        overlay.id = 'dema-modal-prazo-foruns';
+        overlay.style.cssText = `
+            position: fixed; inset: 0; z-index: 100001;
+            background: rgba(15, 23, 42, 0.62);
+            display: flex; align-items: center; justify-content: center;
+            padding: 16px; box-sizing: border-box;
+        `;
+
+        const modal = document.createElement('div');
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.style.cssText = `
+            width: 100%; max-width: 600px; max-height: 88vh;
+            background: #ffffff; border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.32);
+            display: flex; flex-direction: column; overflow: hidden;
+            font-family: Arial, sans-serif; color: #1e293b;
+        `;
+
+        const topBar = document.createElement('div');
+        topBar.style.cssText = 'background:#1d4ed8; color:#ffffff; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px;';
+
+        const topTitle = document.createElement('strong');
+        topTitle.style.cssText = 'font-size:14px;';
+        topTitle.textContent = '⏰ Restrição de Horário nos Fóruns ("Com prazo")';
+        topBar.appendChild(topTitle);
+
+        const btnX = document.createElement('button');
+        btnX.type = 'button';
+        btnX.textContent = '✕';
+        btnX.title = 'Fechar';
+        btnX.style.cssText = 'background:rgba(255,255,255,0.18); color:#fff; border:none; border-radius:6px; cursor:pointer; font-size:13px; font-weight:bold; padding:4px 8px;';
+        topBar.appendChild(btnX);
+        modal.appendChild(topBar);
+
+        const body = document.createElement('div');
+        body.style.cssText = 'padding:16px; display:flex; flex-direction:column; gap:10px; overflow-y:auto;';
+        modal.appendChild(body);
+
+        const infoRegra = document.createElement('div');
+        infoRegra.style.cssText = 'background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 12px; font-size:12px; color:#1e3a8a; line-height:1.45;';
+        infoRegra.textContent = 'Cada tópico receberá Início e Fim da exibição na própria data em que foi postado: ☀️ Manhã (08:00 às 12:00) ou 🌇 Tarde (14:00 às 18:00). O turno M/V é identificado pelo código da turma na coluna Grupo do fórum, no título, no nome do fórum, no curso ou pela turma selecionada na página.';
+        body.appendChild(infoRegra);
+
+        let filtroAtivo = itensSemPrazoNaData.length > 0
+            ? 'na_data'
+            : (itensSemPrazoAbertos.length > 0 ? 'abertos' : 'todos');
+        let filtroTurmaAtivo = (filtroTurmaInicial === 'manha' || filtroTurmaInicial === 'tarde')
+            ? filtroTurmaInicial
+            : 'todas';
+
+        const estadoPorChave = new Map();
+        itensSemPrazo.forEach(item => {
+            const chave = `${item.forumId}:${item.discussionId}`;
+            const combinaTurma = filtroTurmaAtivo !== 'todas' && item.turnoEfetivo === filtroTurmaAtivo;
+            estadoPorChave.set(chave, {
+                selecionado: filtroTurmaAtivo === 'todas' ? true : combinaTurma,
+                turno: combinaTurma ? filtroTurmaAtivo : item.turnoEfetivo
+            });
+        });
+
+        const barraTurmas = document.createElement('div');
+        barraTurmas.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; align-items:center;';
+        body.appendChild(barraTurmas);
+
+        const barraFiltros = document.createElement('div');
+        barraFiltros.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+        body.appendChild(barraFiltros);
+
+        const barraSelecao = document.createElement('div');
+        barraSelecao.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; color:#475569;';
+        const lblContagem = document.createElement('span');
+        const boxBotoesSel = document.createElement('div');
+        boxBotoesSel.style.cssText = 'display:flex; gap:6px;';
+        const btnMarcarTodos = document.createElement('button');
+        btnMarcarTodos.type = 'button';
+        btnMarcarTodos.textContent = 'Marcar todos';
+        btnMarcarTodos.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;';
+        const btnDesmarcarTodos = document.createElement('button');
+        btnDesmarcarTodos.type = 'button';
+        btnDesmarcarTodos.textContent = 'Desmarcar';
+        btnDesmarcarTodos.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;';
+        boxBotoesSel.appendChild(btnMarcarTodos);
+        boxBotoesSel.appendChild(btnDesmarcarTodos);
+        barraSelecao.appendChild(lblContagem);
+        barraSelecao.appendChild(boxBotoesSel);
+        body.appendChild(barraSelecao);
+
+        const listaContainer = document.createElement('div');
+        listaContainer.style.cssText = 'display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; padding:8px; background:#f8fafc;';
+        body.appendChild(listaContainer);
+
+        const footer = document.createElement('div');
+        footer.style.cssText = 'padding:12px 16px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;';
+        modal.appendChild(footer);
+
+        const obterItensVisiveis = () => {
+            let visiveis = itensSemPrazo;
+            if (filtroAtivo === 'na_data') visiveis = itensSemPrazoNaData;
+            else if (filtroAtivo === 'abertos') visiveis = itensSemPrazoAbertos;
+            if (filtroTurmaAtivo !== 'todas') {
+                visiveis = visiveis.filter(it => it.turnoEfetivo === filtroTurmaAtivo);
+            }
+            return visiveis;
+        };
+
+        const btnCancelar = document.createElement('button');
+        btnCancelar.type = 'button';
+        btnCancelar.textContent = 'Fechar';
+        btnCancelar.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:7px; padding:9px 14px; font-size:12px; font-weight:bold; cursor:pointer;';
+
+        const btnAplicar = document.createElement('button');
+        btnAplicar.type = 'button';
+        btnAplicar.style.cssText = 'background:#1d4ed8; color:#ffffff; border:none; border-radius:7px; padding:9px 16px; font-size:12px; font-weight:bold; cursor:pointer;';
+
+        let aplicandoEmCurso = false;
+
+        const atualizarBotaoAplicar = () => {
+            const visiveis = obterItensVisiveis();
+            const selecionados = visiveis.filter(it => {
+                const st = estadoPorChave.get(`${it.forumId}:${it.discussionId}`);
+                return st && st.selecionado;
+            });
+            lblContagem.textContent = `${selecionados.length} de ${visiveis.length} selecionado(s) nesta visão`;
+            const rotuloTurno = filtroTurmaAtivo === 'manha'
+                ? 'Manhã (M)'
+                : (filtroTurmaAtivo === 'tarde' ? 'Tarde (V)' : '');
+            btnAplicar.textContent = rotuloTurno
+                ? `✅ Aplicar ${rotuloTurno} (${selecionados.length})`
+                : `✅ Aplicar Prazo (${selecionados.length})`;
+            btnAplicar.disabled = aplicandoEmCurso || selecionados.length === 0;
+            btnAplicar.style.opacity = btnAplicar.disabled ? '0.55' : '1';
+        };
+
+        const renderizarFiltros = () => {
+            barraFiltros.innerHTML = '';
+            const opcoes = [
+                { id: 'na_data', rotulo: `📅 Data ${dataRefBR} sem prazo (${itensSemPrazoNaData.length})` },
+                { id: 'abertos', rotulo: `🔓 Abertos sem prazo (${itensSemPrazoAbertos.length})` },
+                { id: 'todos', rotulo: `🌐 Todos sem prazo (${itensSemPrazo.length})` }
+            ];
+            opcoes.forEach(op => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = op.rotulo;
+                const ativo = filtroAtivo === op.id;
+                b.style.cssText = ativo
+                    ? 'background:#1d4ed8; color:#fff; border:1px solid #1d4ed8; border-radius:999px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;'
+                    : 'background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:999px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;';
+                b.addEventListener('click', () => {
+                    if (aplicandoEmCurso) return;
+                    filtroAtivo = op.id;
+                    renderizarFiltros();
+                    renderizarLista();
+                });
+                barraFiltros.appendChild(b);
+            });
+        };
+
+        const renderizarFiltrosTurma = () => {
+            barraTurmas.innerHTML = '';
+            const totalM = itensSemPrazo.filter(it => it.turnoEfetivo === 'manha').length;
+            const totalV = itensSemPrazo.filter(it => it.turnoEfetivo === 'tarde').length;
+            const opcoes = [
+                { id: 'todas', rotulo: `🌐 Todas as turmas (${itensSemPrazo.length})`, cor: '#0f172a' },
+                { id: 'manha', rotulo: `☀️ Turmas Manhã (M) (${totalM})`, cor: '#1d4ed8' },
+                { id: 'tarde', rotulo: `🌇 Turmas Tarde (V) (${totalV})`, cor: '#e65100' }
+            ];
+            opcoes.forEach(op => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = op.rotulo;
+                const ativo = filtroTurmaAtivo === op.id;
+                b.style.cssText = ativo
+                    ? `background:${op.cor}; color:#fff; border:1px solid ${op.cor}; border-radius:999px; padding:6px 11px; font-size:11.5px; font-weight:800; cursor:pointer;`
+                    : 'background:#ffffff; color:#334155; border:1px solid #cbd5e1; border-radius:999px; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer;';
+                b.addEventListener('click', () => {
+                    if (aplicandoEmCurso) return;
+                    filtroTurmaAtivo = op.id;
+                    if (op.id !== 'todas') {
+                        estadoPorChave.forEach(st => { st.selecionado = false; });
+                        itensSemPrazo
+                            .filter(it => it.turnoEfetivo === op.id)
+                            .forEach(it => {
+                                const st = estadoPorChave.get(`${it.forumId}:${it.discussionId}`);
+                                if (st) {
+                                    st.selecionado = true;
+                                    st.turno = op.id;
+                                }
+                            });
+                    }
+                    renderizarFiltrosTurma();
+                    renderizarFiltros();
+                    renderizarLista();
+                });
+                barraTurmas.appendChild(b);
+            });
+        };
+
+        const renderizarLista = () => {
+            listaContainer.innerHTML = '';
+            const visiveis = obterItensVisiveis();
+            if (visiveis.length === 0) {
+                const vazio = document.createElement('div');
+                vazio.style.cssText = 'padding:16px; text-align:center; font-size:12.5px; color:#475569;';
+                vazio.textContent = itensSemPrazo.length === 0
+                    ? '✅ Todos os tópicos encontrados já possuem "Com prazo" definido!'
+                    : (filtroTurmaAtivo !== 'todas'
+                        ? `Nenhum tópico de turma ${filtroTurmaAtivo === 'manha' ? 'Manhã (M)' : 'Tarde (V)'} neste filtro. Clique em "🌐 Todas as turmas" para ver os demais.`
+                        : 'Nenhum tópico sem prazo neste filtro. Troque de aba acima se precisar corrigir outras datas.');
+                listaContainer.appendChild(vazio);
+                atualizarBotaoAplicar();
+                return;
+            }
+
+            visiveis.forEach(item => {
+                const chave = `${item.forumId}:${item.discussionId}`;
+                const st = estadoPorChave.get(chave);
+                const dtPost = extrairDadosDataISO(item.dataISO);
+                const dataBrItem = dtPost ? `${String(dtPost.dia).padStart(2, '0')}/${String(dtPost.mes).padStart(2, '0')}/${dtPost.ano}` : (item.dataTexto || '');
+
+                const card = document.createElement('div');
+                card.style.cssText = 'background:#ffffff; border:1px solid #cbd5e1; border-radius:7px; padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:10px;';
+
+                const esq = document.createElement('label');
+                esq.style.cssText = 'display:flex; align-items:flex-start; gap:8px; flex:1; cursor:pointer; margin:0;';
+
+                const chk = document.createElement('input');
+                chk.type = 'checkbox';
+                chk.checked = Boolean(st && st.selecionado);
+                chk.style.marginTop = '3px';
+                chk.addEventListener('change', () => {
+                    if (st) st.selecionado = chk.checked;
+                    atualizarBotaoAplicar();
+                });
+
+                const infoTxt = document.createElement('div');
+                infoTxt.style.cssText = 'display:flex; flex-direction:column; gap:2px; min-width:0;';
+
+                const titRow = document.createElement('div');
+                titRow.style.cssText = 'font-size:12px; font-weight:bold; color:#0f172a; word-break:break-word;';
+                titRow.textContent = `[${item.nomeForum}] ${item.titulo}`;
+                if (item.turmaTurno) {
+                    const tagTurma = document.createElement('span');
+                    tagTurma.textContent = item.turmaTurno === 'manha' ? ' M ' : ' V ';
+                    tagTurma.title = item.turmaCodigo
+                        ? `Turma ${item.turmaCodigo}`
+                        : `Turma do turno ${item.turmaTurno === 'manha' ? 'Manhã' : 'Tarde'}`;
+                    tagTurma.style.cssText = item.turmaTurno === 'manha'
+                        ? 'display:inline-block; margin-left:5px; background:#dbeafe; color:#1e40af; border:1px solid #bfdbfe; border-radius:4px; padding:0 5px; font-size:10px; font-weight:800;'
+                        : 'display:inline-block; margin-left:5px; background:#ffedd5; color:#c2410c; border:1px solid #fed7aa; border-radius:4px; padding:0 5px; font-size:10px; font-weight:800;';
+                    titRow.appendChild(tagTurma);
+                }
+
+                const subRow = document.createElement('div');
+                subRow.style.cssText = 'font-size:11px; color:#475569;';
+                const origemTxt = item.origemTurno === 'turma' || item.origemTurno === 'turma_texto'
+                    ? 'turma M/V'
+                    : (item.origemTurno === 'titulo'
+                        ? 'título'
+                        : (item.origemTurno === 'horario' ? `postado às ${item.horaPostagemTexto}` : 'padrão'));
+                const atualizarSubTxt = () => {
+                    const cfgSel = HORARIOS_PRAZO_FORUM[st.turno] || HORARIOS_PRAZO_FORUM.manha;
+                    const partes = [
+                        `Postado em ${dataBrItem} (${origemTxt})`,
+                        `Prazo: ${dataBrItem} ${cfgSel.curto}`
+                    ];
+                    if (item.turmaTurno) {
+                        partes.push(`Turma ${item.turmaTurno === 'manha' ? 'M' : 'V'}${item.turmaCodigo ? ': ' + item.turmaCodigo : ''}`);
+                    }
+                    if (item.jaBloqueada) partes.push('🔒 Bloqueado');
+                    subRow.textContent = partes.join(' • ');
+                };
+                atualizarSubTxt();
+
+                infoTxt.appendChild(titRow);
+                infoTxt.appendChild(subRow);
+                esq.appendChild(chk);
+                esq.appendChild(infoTxt);
+
+                const selTurno = document.createElement('select');
+                selTurno.style.cssText = 'padding:5px 6px; border:1px solid #94a3b8; border-radius:6px; font-size:11.5px; font-weight:bold; color:#0f172a; background:#ffffff; flex-shrink:0;';
+                [
+                    { v: 'manha', t: '☀️ Manhã (08–12)' },
+                    { v: 'tarde', t: '🌇 Tarde (14–18)' }
+                ].forEach(op => {
+                    const oEl = document.createElement('option');
+                    oEl.value = op.v;
+                    oEl.textContent = op.t;
+                    if (st && st.turno === op.v) oEl.selected = true;
+                    selTurno.appendChild(oEl);
+                });
+                selTurno.addEventListener('change', () => {
+                    if (st) st.turno = selTurno.value === 'tarde' ? 'tarde' : 'manha';
+                    atualizarSubTxt();
+                });
+
+                card.appendChild(esq);
+                card.appendChild(selTurno);
+                listaContainer.appendChild(card);
+            });
+
+            atualizarBotaoAplicar();
+        };
+
+        btnMarcarTodos.addEventListener('click', () => {
+            if (aplicandoEmCurso) return;
+            obterItensVisiveis().forEach(it => {
+                const st = estadoPorChave.get(`${it.forumId}:${it.discussionId}`);
+                if (st) st.selecionado = true;
+            });
+            renderizarLista();
+        });
+
+        btnDesmarcarTodos.addEventListener('click', () => {
+            if (aplicandoEmCurso) return;
+            obterItensVisiveis().forEach(it => {
+                const st = estadoPorChave.get(`${it.forumId}:${it.discussionId}`);
+                if (st) st.selecionado = false;
+            });
+            renderizarLista();
+        });
+
+        const onKeyDown = (ev) => {
+            if (ev && ev.key === 'Escape' && !aplicandoEmCurso) {
+                fecharModal();
+            }
+        };
+
+        const fecharModal = () => {
+            document.removeEventListener('keydown', onKeyDown);
+            overlay.remove();
+        };
+
+        btnX.addEventListener('click', () => { if (!aplicandoEmCurso) fecharModal(); });
+        btnCancelar.addEventListener('click', () => { if (!aplicandoEmCurso) fecharModal(); });
+        overlay.addEventListener('click', (ev) => { if (ev.target === overlay && !aplicandoEmCurso) fecharModal(); });
+        document.addEventListener('keydown', onKeyDown);
+
+        btnAplicar.addEventListener('click', async () => {
+            if (aplicandoEmCurso) return;
+            const selecionados = obterItensVisiveis().filter(it => {
+                const st = estadoPorChave.get(`${it.forumId}:${it.discussionId}`);
+                return st && st.selecionado;
+            });
+            if (selecionados.length === 0) return;
+
+            aplicandoEmCurso = true;
+            btnAplicar.disabled = true;
+            btnCancelar.disabled = true;
+            btnX.disabled = true;
+            btnMarcarTodos.disabled = true;
+            btnDesmarcarTodos.disabled = true;
+
+            let sucessos = 0;
+            let sucessosM = 0;
+            let sucessosV = 0;
+            const erros = [];
+
+            for (let i = 0; i < selecionados.length; i++) {
+                const item = selecionados[i];
+                const st = estadoPorChave.get(`${item.forumId}:${item.discussionId}`);
+                const turno = filtroTurmaAtivo !== 'todas'
+                    ? filtroTurmaAtivo
+                    : (st ? st.turno : (item.turnoEfetivo || 'manha'));
+                btnAplicar.textContent = `⏳ Aplicando ${i + 1}/${selecionados.length}...`;
+                if (typeof aoAtualizarStatusPainel === 'function') {
+                    const perc = Math.round(((i + 1) / selecionados.length) * 100);
+                    aoAtualizarStatusPainel('executando', `⏰ Aplicando Prazo ${turno === 'tarde' ? 'Tarde (V)' : 'Manhã (M)'} (${i + 1}/${selecionados.length})...`, item.titulo, perc);
+                }
+                try {
+                    const resEd = await aplicarPrazoDiscussaoMoodle(item, turno, sesskey);
+                    item.temPrazo = true;
+                    atualizarLinhaDiscussaoDomComPrazo(item.discussionId, resEd, document);
+                    sucessos++;
+                    if (turno === 'tarde') sucessosV++;
+                    else sucessosM++;
+                } catch (err) {
+                    erros.push(`${item.titulo}: ${(err && err.message) || 'Falha ao salvar'}`);
+                }
+            }
+
+            aplicandoEmCurso = false;
+            btnX.disabled = false;
+            listaContainer.style.cssText = erros.length > 0
+                ? 'background:#fef2f2; border:1px solid #ef4444; border-radius:8px; padding:12px; font-size:12.5px; color:#7f1d1d;'
+                : 'background:#f0fdf4; border:1px solid #22c55e; border-radius:8px; padding:12px; font-size:12.5px; color:#14532d;';
+            listaContainer.textContent = erros.length > 0
+                ? `⚠️ ${sucessos} tópico(s) atualizado(s) (☀️ ${sucessosM} M / 🌇 ${sucessosV} V), ${erros.length} falha(s):\n${erros.slice(0, 5).join(' | ')}`
+                : `✅ Concluído! ${sucessos} tópico(s) receberam "Com prazo": ☀️ ${sucessosM} Manhã (M) • 🌇 ${sucessosV} Tarde (V).`;
+
+            footer.innerHTML = '';
+            const btnFecharFim = document.createElement('button');
+            btnFecharFim.type = 'button';
+            btnFecharFim.textContent = '✅ Fechar';
+            btnFecharFim.style.cssText = 'background:#1d4ed8; color:#ffffff; border:none; border-radius:7px; padding:9px 16px; font-size:12px; font-weight:bold; cursor:pointer;';
+            btnFecharFim.addEventListener('click', fecharModal);
+            footer.appendChild(btnFecharFim);
+
+            if (typeof aoAtualizarStatusPainel === 'function') {
+                aoAtualizarStatusPainel(
+                    erros.length > 0 ? 'erro' : 'sucesso',
+                    `⏰ Prazo Aplicado (${sucessos}/${selecionados.length})`,
+                    erros.length > 0 ? erros[0] : 'Período de exibição (08–12 / 14–18) salvo nos tópicos.',
+                    100
+                );
+            }
+        });
+
+        renderizarFiltrosTurma();
+        renderizarFiltros();
+        renderizarLista();
+
+        footer.appendChild(btnCancelar);
+        if (itensSemPrazo.length > 0) {
+            footer.appendChild(btnAplicar);
+        } else {
+            barraSelecao.style.display = 'none';
+        }
+
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+    }
+
+    function inicializarControlesPrazoNoFormularioMoodle(obterDataPainelFn, aoNotificarPainel) {
+        const form = document.querySelector('form#mformforum, form[action*="post.php"]');
+        if (!form) return false;
+
+        // 1. Página completa de postagem/edição (/mod/forum/post.php) com Período de exibição
+        const fieldsetPrazo = form.querySelector('#id_displayperiod');
+        const temSelectStart = Boolean(form.querySelector('select[name="timestart[day]"]'));
+        if (fieldsetPrazo && temSelectStart && !document.getElementById('dema-barra-prazo-form')) {
+            const containerF = fieldsetPrazo.querySelector('.fcontainer') || fieldsetPrazo;
+            const barra = document.createElement('div');
+            barra.id = 'dema-barra-prazo-form';
+            barra.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-family:Arial, sans-serif;';
+
+            const lbl = document.createElement('strong');
+            lbl.style.cssText = 'font-size:12px; color:#1e3a8a;';
+            lbl.textContent = '⏰ Prazo Rápido (Assistente Demà):';
+            barra.appendChild(lbl);
+
+            const lerDataAlvoFormulario = () => {
+                const dtPainel = typeof obterDataPainelFn === 'function' ? obterDataPainelFn() : null;
+                if (dtPainel) return dtPainel;
+                const dSel = form.querySelector('select[name="timestart[day]"]');
+                const mSel = form.querySelector('select[name="timestart[month]"]');
+                const aSel = form.querySelector('select[name="timestart[year]"]');
+                const d = dSel ? parseInt(dSel.value, 10) : NaN;
+                const m = mSel ? parseInt(mSel.value, 10) : NaN;
+                const a = aSel ? parseInt(aSel.value, 10) : NaN;
+                const valid = validarDataCalendarioMoodle(a, m, d);
+                if (valid) return valid;
+                const hoje = new Date();
+                return { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, dia: hoje.getDate(), obj: hoje };
+            };
+
+            const aplicarNoForm = (turno, dataCustom = null) => {
+                const dtAlvo = dataCustom || lerDataAlvoFormulario();
+                const r = aplicarHorarioNoFormularioForumDOM(form, {
+                    ano: dtAlvo.ano,
+                    mes: dtAlvo.mes,
+                    dia: dtAlvo.dia,
+                    turno,
+                    disparoEventos: true
+                });
+                if (r.ok && typeof aoNotificarPainel === 'function') {
+                    const br = `${String(dtAlvo.dia).padStart(2, '0')}/${String(dtAlvo.mes).padStart(2, '0')}/${dtAlvo.ano}`;
+                    aoNotificarPainel('sucesso', `⏰ Prazo: ${r.cfg.label}`, `Definido para ${br} (${r.cfg.curto}).`, 100);
+                }
+            };
+
+            const btnManhaForm = document.createElement('button');
+            btnManhaForm.type = 'button';
+            btnManhaForm.textContent = '☀️ Manhã (08:00–12:00)';
+            btnManhaForm.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:11.5px; font-weight:bold; cursor:pointer;';
+            btnManhaForm.addEventListener('click', () => aplicarNoForm('manha'));
+
+            const btnTardeForm = document.createElement('button');
+            btnTardeForm.type = 'button';
+            btnTardeForm.textContent = '🌇 Tarde (14:00–18:00)';
+            btnTardeForm.style.cssText = 'background:#e65100; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:11.5px; font-weight:bold; cursor:pointer;';
+            btnTardeForm.addEventListener('click', () => aplicarNoForm('tarde'));
+
+            const btnLimparForm = document.createElement('button');
+            btnLimparForm.type = 'button';
+            btnLimparForm.textContent = '✕ Limpar';
+            btnLimparForm.style.cssText = 'background:#e2e8f0; color:#1e293b; border:none; border-radius:6px; padding:6px 10px; font-size:11.5px; font-weight:bold; cursor:pointer;';
+            btnLimparForm.addEventListener('click', () => {
+                limparPrazoNoFormularioForumDOM(form);
+                if (typeof aoNotificarPainel === 'function') {
+                    aoNotificarPainel('pronto', 'ℹ️ Prazo Desativado', 'Período de exibição desmarcado no formulário.');
+                }
+            });
+
+            barra.appendChild(btnManhaForm);
+            barra.appendChild(btnTardeForm);
+            barra.appendChild(btnLimparForm);
+            containerF.prepend(barra);
+
+            // Auto-aplica caso o usuário tenha vindo do atalho "Avançado + Manhã/Tarde"
+            try {
+                const pendenteRaw = sessionStorage.getItem(CHAVE_AUTO_TURNO_POST_SESSION);
+                if (pendenteRaw) {
+                    sessionStorage.removeItem(CHAVE_AUTO_TURNO_POST_SESSION);
+                    const pendente = JSON.parse(pendenteRaw);
+                    if (pendente && (pendente.turno === 'manha' || pendente.turno === 'tarde')) {
+                        const dtP = pendente.dataISO ? extrairDadosDataISO(pendente.dataISO) : null;
+                        setTimeout(() => aplicarNoForm(pendente.turno, dtP), 80);
+                    }
+                }
+            } catch (e) {}
+            return true;
+        }
+
+        // 2. Formulário inline (#collapseAddForm) em mod/forum/view.php -> atalhos para Avançado + turno
+        const btnAvancado = form.querySelector('[name="advancedadddiscussion"]');
+        if (btnAvancado && !temSelectStart && !document.getElementById('dema-atalhos-collapse-forum')) {
+            const containerBtn = btnAvancado.parentElement;
+            if (containerBtn) {
+                const wrap = document.createElement('span');
+                wrap.id = 'dema-atalhos-collapse-forum';
+                wrap.style.cssText = 'display:inline-flex; gap:6px; margin-left:8px; flex-wrap:wrap; vertical-align:middle;';
+
+                const dispararAvancadoComTurno = (turno) => {
+                    const dtPainel = typeof obterDataPainelFn === 'function' ? obterDataPainelFn() : null;
+                    const dataISO = dtPainel
+                        ? `${dtPainel.ano}-${String(dtPainel.mes).padStart(2, '0')}-${String(dtPainel.dia).padStart(2, '0')}`
+                        : formatarDataLocalYYYYMMDD();
+                    try {
+                        sessionStorage.setItem(CHAVE_AUTO_TURNO_POST_SESSION, JSON.stringify({ turno, dataISO }));
+                    } catch (e) {}
+                    btnAvancado.click();
+                };
+
+                const bM = document.createElement('button');
+                bM.type = 'button';
+                bM.textContent = '⏰ Avançado + Manhã';
+                bM.style.cssText = 'background:#001ae6; color:#fff; border:none; border-radius:6px; padding:5px 9px; font-size:11.5px; font-weight:bold; cursor:pointer;';
+                bM.addEventListener('click', () => dispararAvancadoComTurno('manha'));
+
+                const bT = document.createElement('button');
+                bT.type = 'button';
+                bT.textContent = '⏰ Avançado + Tarde';
+                bT.style.cssText = 'background:#e65100; color:#fff; border:none; border-radius:6px; padding:5px 9px; font-size:11.5px; font-weight:bold; cursor:pointer;';
+                bT.addEventListener('click', () => dispararAvancadoComTurno('tarde'));
+
+                wrap.appendChild(bM);
+                wrap.appendChild(bT);
+                containerBtn.appendChild(wrap);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    try {
+        window.DEMA_FORUM_HELPER = Object.freeze({
+            HORARIOS_PRAZO_FORUM,
+            normalizarTextoComparacaoForum,
+            identificarTipoForumAlvo,
+            detectarTurnoDiscussaoForum,
+            detectarTurnoTurmaForum,
+            extrairLinksForunsAlvoDeDocCurso,
+            parsearDataCriacaoDiscussaoMoodle,
+            extrairDiscussoesDeDocForum,
+            classificarDiscussoesPorData,
+            bloquearDiscussaoMoodleAjax,
+            desbloquearDiscussaoMoodleAjax,
+            atualizarLinhaDiscussaoDomBloqueada,
+            atualizarLinhaDiscussaoDomDesbloqueada,
+            aplicarHorarioNoFormularioForumDOM,
+            limparPrazoNoFormularioForumDOM,
+            aplicarPrazoDiscussaoMoodle,
+            atualizarLinhaDiscussaoDomComPrazo
+        });
+    } catch (e) {}
+
     function iniciarPainel() {
         if (!document.body) return false;
         if (document.getElementById('painel-assistente-dema')) return true;
@@ -5475,7 +8476,10 @@
         btnAuditorTopo.title = 'Abrir Auditor de Vídeos Panda (Bloco Pé na Estrada)';
         btnAuditorTopo.textContent = '🐼';
         btnAuditorTopo.style.cssText = 'background:#eff6ff; border:1px solid #93c5fd; border-radius:4px; cursor:pointer; font-size:11px; padding:2px 5px; color:#1e3a8a; font-weight:bold;';
-        btnAuditorTopo.addEventListener('click', () => abrirModalAuditorPanda());
+        btnAuditorTopo.addEventListener('click', () => {
+            abrirModalAuditorPanda();
+            atualizarStatus('pronto', '🐼 Auditor Panda Aberto', 'Selecione os Módulos/Encontros no painel central para iniciar a varredura.');
+        });
         header.appendChild(btnAuditorTopo);
 
         const btnSincronizarBase = document.createElement('button');
@@ -5504,6 +8508,8 @@
         corpo.style.cssText = 'display:flex; flex-direction:column; gap:7px;';
         painel.appendChild(corpo);
 
+        let controleArraste = null;
+
         function aplicarEstadoMinimizacao(minimizado) {
             const estaMinimizado = Boolean(minimizado);
             corpo.style.display = estaMinimizado ? 'none' : 'flex';
@@ -5512,6 +8518,7 @@
             btnMin.setAttribute('aria-expanded', estaMinimizado ? 'false' : 'true');
             header.style.borderBottom = estaMinimizado ? 'none' : '1px solid #e0e0e0';
             header.style.paddingBottom = estaMinimizado ? '0' : '6px';
+            if (controleArraste) controleArraste.ajustarLimites();
         }
 
         // Restaura imediatamente o último estado (minimizado ou expandido) escolhido pelo usuário
@@ -5864,6 +8871,19 @@
                     atualizarStatus('sucesso', '☁️ Base Atualizada!', msg, 100);
                 } else {
                     atualizarStatus('pronto', 'ℹ️ Base Local Mantida', data.erro || 'Nenhuma atualização nova disponível.');
+                }
+                return;
+            }
+
+            if (data.canal === 'DEMA_CENTRAL_FALTAS_RESPOSTA') {
+                if (aguardandoCentralFaltasTimer) {
+                    clearTimeout(aguardandoCentralFaltasTimer);
+                    aguardandoCentralFaltasTimer = null;
+                }
+                if (data.ok) {
+                    atualizarStatus('sucesso', '📋 Central de Faltas Aberta', 'Contexto do encontro enviado para a extensão.', 100);
+                } else {
+                    atualizarStatus('erro', '❌ Erro ao Abrir Central', data.erro || 'Não foi possível abrir a Central de Faltas.');
                 }
             }
         });
@@ -6564,11 +9584,7 @@
         corpo.appendChild(boxGraficoAnalise);
 
         function validarDataCalendario(ano, mes, dia) {
-            if (!Number.isInteger(ano) || !Number.isInteger(mes) || !Number.isInteger(dia)) return null;
-            if (ano < 2000 || ano > 2100 || mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
-            const obj = new Date(ano, mes - 1, dia);
-            if (obj.getFullYear() !== ano || obj.getMonth() !== mes - 1 || obj.getDate() !== dia) return null;
-            return { ano, mes, dia, obj };
+            return validarDataCalendarioMoodle(ano, mes, dia);
         }
 
         let dataHojeAutoISO = formatarDataLocalYYYYMMDD();
@@ -6876,10 +9892,14 @@
             const linhaBotoesTurno = document.createElement('div');
             linhaBotoesTurno.style.cssText = 'display:flex; gap:6px; margin-top:2px;';
 
-            const btnM = criarBotao('☀️ Manhã (M)', '#001ae6');
+            const btnM = criarBotao('☀️ Mensagem da Manhã', '#001ae6');
+            btnM.style.fontSize = '11px';
+            btnM.style.padding = '8px 6px';
             btnM.addEventListener('click', () => executarComTrava(() => acionarParticipantes(REGEX_MANHA, 'Manhã (M)')));
 
-            const btnV = criarBotao('🌇 Tarde (V)', '#e65100');
+            const btnV = criarBotao('🌇 Mensagem da Tarde', '#e65100');
+            btnV.style.fontSize = '11px';
+            btnV.style.padding = '8px 6px';
             btnV.addEventListener('click', () => executarComTrava(() => acionarParticipantes(REGEX_TARDE, 'Tarde (V)')));
 
             linhaBotoesTurno.appendChild(btnM);
@@ -7522,23 +10542,366 @@
         }
 
         // =====================================================================
-        // MÓDULO 3: AUDITOR AUTOMÁTICO DE VÍDEOS PANDA (BLOCO "PÉ NA ESTRADA")
+        // MÓDULO 2.5: BLOQUEIO DE FÓRUNS (ABERTURA E ENCERRAMENTO)
         // =====================================================================
-        const btnAbrirAuditorPanda = document.createElement('button');
-        btnAbrirAuditorPanda.type = 'button';
-        btnAbrirAuditorPanda.textContent = '🐼 Auditar Vídeos Panda (Pé na Estrada)';
-        btnAbrirAuditorPanda.title = 'Varre Módulos / Arcos / Olimpismo ➔ Encontros ➔ Bloco Pé na Estrada e anota quais não possuem versão Panda';
-        btnAbrirAuditorPanda.style.cssText = `
-            background: #0f172a; color: #ffffff; border: 1px solid #334155;
-            padding: 8px 10px; border-radius: 6px; cursor: pointer;
-            font-weight: bold; font-size: 11.5px; text-align: center; width: 100%;
+        const ehPaginaForumView =
+            /\/mod\/forum\/view\.php/i.test(window.location.pathname) ||
+            Boolean(document.querySelector('[id^="discussion-list-"], table.discussion-list, [data-region="discussion-list-item"]'));
+        const ehPaginaCursoMoodle = /\/course\/(view|section)\.php/i.test(window.location.pathname);
+
+        if (ehPaginaForumView || (ehPaginaCursoMoodle && !tabelaParticipantes && !secaoRestricoes)) {
+            const linhaForuns = document.createElement('div');
+            linhaForuns.style.cssText = 'display:flex; gap:5px; align-items:center; flex-wrap:wrap;';
+
+            const inputDataForuns = criarInputDataPainel();
+            inputDataForuns.title = 'Data do encontro para manter aberta (padrão Hoje; edite se quiser bloquear em relação a outra data)';
+
+            const btnBloquearForuns = criarBotao('🔒 Bloquear Fóruns', '#b91c1c');
+            async function abrirGerenciadorForunsDoPainel(modoInicial) {
+                return executarComTrava(async () => {
+                    if (!usuarioEstaLogadoNoMoodle()) {
+                        atualizarStatus('erro', '🔒 Login Necessário', 'Faça login na plataforma Demà Digital antes de gerenciar os fóruns.', 100);
+                        return;
+                    }
+
+                    const dtRef = obterDataDoPainel(true);
+                    if (!dtRef) {
+                        atualizarStatus('erro', '📅 Data Inválida', 'Informe uma data válida antes de gerenciar os fóruns.', 100);
+                        return;
+                    }
+                    const dataRefISO = `${dtRef.ano}-${String(dtRef.mes).padStart(2, '0')}-${String(dtRef.dia).padStart(2, '0')}`;
+                    const dataRefBR = `${String(dtRef.dia).padStart(2, '0')}/${String(dtRef.mes).padStart(2, '0')}/${dtRef.ano}`;
+
+                    let sesskey = obterSesskeyMoodle(document);
+                    atualizarStatus('executando', '🔍 Localizando Fóruns...', `Referência: ${dataRefBR}. Buscando Abertura e Encerramento...`, 12);
+
+                    const { foruns } = await descobrirForunsAlvoNaPaginaAtual();
+                    if (!foruns || foruns.length === 0) {
+                        atualizarStatus(
+                            'erro',
+                            '⚠️ Fóruns Não Encontrados',
+                            'Não foram encontrados "Fórum de Abertura" nem "A mudança começa aqui e agora" nesta página.',
+                            100
+                        );
+                        return;
+                    }
+
+                    const trilhaCurso = extrairTrilhaBreadcrumb(document);
+                    const cursoNome = trilhaCurso.length > 1 ? trilhaCurso[1] : '';
+                    let turmaPagina = '';
+                    const selGrupoPagina = document.querySelector('select[name="group"], #group_select');
+                    if (selGrupoPagina && selGrupoPagina.selectedIndex >= 0) {
+                        const txtGrupo = (selGrupoPagina.options[selGrupoPagina.selectedIndex].textContent || '').trim();
+                        if (txtGrupo && !/todos os participantes/i.test(txtGrupo)) turmaPagina = txtGrupo;
+                    }
+                    const itens = [];
+
+                    for (let i = 0; i < foruns.length; i++) {
+                        const f = foruns[i];
+                        const percLeitura = 18 + Math.round(((i + 1) / foruns.length) * 62);
+                        atualizarStatus('executando', `📂 Lendo Fórum ${i + 1}/${foruns.length}...`, f.titulo, percLeitura);
+
+                        const { titulo, sesskey: sessF, discussoes } = await carregarTodasDiscussoesDoForum(f.url, f.docInicial || null);
+                        if (!sesskey && sessF) sesskey = sessF;
+                        const nomeForumReal = titulo || f.titulo || 'Fórum';
+                        (discussoes || []).forEach(d => {
+                            itens.push(Object.assign({}, d, {
+                                nomeForum: nomeForumReal,
+                                tipoForum: f.tipo,
+                                cursoNome,
+                                turmaPagina
+                            }));
+                        });
+                    }
+
+                    if (!sesskey) {
+                        atualizarStatus('erro', '🔒 Sessão Inválida', 'Sesskey não encontrada. Recarregue a página (F5) e tente novamente.', 100);
+                        return;
+                    }
+
+                    const abertos = itens.filter(it => !it.jaBloqueada).length;
+                    const bloqueados = itens.length - abertos;
+                    atualizarStatus(
+                        'pronto',
+                        modoInicial === 'desbloquear' ? '🔓 Selecione o que desbloquear' : '🔒 Selecione o que bloquear',
+                        `${itens.length} tópico(s): ${abertos} aberto(s) e ${bloqueados} bloqueado(s).`,
+                        100
+                    );
+
+                    abrirGerenciadorForuns({
+                        dataRefISO,
+                        dataRefBR,
+                        itens,
+                        sesskey,
+                        modoInicial,
+                        aoAtualizarStatusPainel: atualizarStatus
+                    });
+                });
+            }
+
+            btnBloquearForuns.title = ehPaginaForumView
+                ? 'Abre a lista de tópicos deste fórum para escolher o que bloquear'
+                : 'Localiza Fórum de Abertura e A Mudança Começa Aqui e Agora e abre a lista para escolher o que bloquear';
+            btnBloquearForuns.addEventListener('click', () => abrirGerenciadorForunsDoPainel('bloquear'));
+
+            const btnDesbloquearForuns = criarBotao('🔓 Desbloquear Fóruns', '#0f766e');
+            btnDesbloquearForuns.title = 'Abre a lista de tópicos bloqueados para escolher o que desbloquear';
+            btnDesbloquearForuns.addEventListener('click', () => abrirGerenciadorForunsDoPainel('desbloquear'));
+
+            linhaForuns.appendChild(inputDataForuns);
+            linhaForuns.appendChild(btnBloquearForuns);
+            linhaForuns.appendChild(btnDesbloquearForuns);
+            corpo.appendChild(linhaForuns);
+
+            async function executarAplicarPrazoForuns(filtroTurmaInicial) {
+                return executarComTrava(async () => {
+                    if (!usuarioEstaLogadoNoMoodle()) {
+                        atualizarStatus('erro', '🔒 Login Necessário', 'Faça login na plataforma Demà Digital antes de configurar prazos.', 100);
+                        return;
+                    }
+
+                    const dtRef = obterDataDoPainel(true);
+                    if (!dtRef) {
+                        atualizarStatus('erro', '📅 Data Inválida', 'Informe uma data válida no seletor antes de continuar.', 100);
+                        return;
+                    }
+                    const dataRefISO = `${dtRef.ano}-${String(dtRef.mes).padStart(2, '0')}-${String(dtRef.dia).padStart(2, '0')}`;
+                    const dataRefBR = `${String(dtRef.dia).padStart(2, '0')}/${String(dtRef.mes).padStart(2, '0')}/${dtRef.ano}`;
+
+                    let sesskey = obterSesskeyMoodle(document);
+                    atualizarStatus('executando', '🔍 Lendo Fóruns e Horários...', 'Buscando Abertura e A mudança começa aqui e agora...', 15);
+
+                    const { foruns } = await descobrirForunsAlvoNaPaginaAtual();
+                    if (!foruns || foruns.length === 0) {
+                        atualizarStatus(
+                            'erro',
+                            '⚠️ Fóruns Não Encontrados',
+                            'Não foram encontrados "Fórum de Abertura" nem "A mudança começa aqui e agora" nesta página.',
+                            100
+                        );
+                        return;
+                    }
+
+                    const todosItens = [];
+                    const cacheMetadadosPorForumId = new Map();
+                    const trilhaCurso = extrairTrilhaBreadcrumb(document);
+                    const cursoNome = trilhaCurso.length > 1 ? trilhaCurso[1] : '';
+                    let turmaPagina = '';
+                    const selGrupoPagina = document.querySelector('select[name="group"], #group_select');
+                    if (selGrupoPagina && selGrupoPagina.selectedIndex >= 0) {
+                        const txtGrupo = (selGrupoPagina.options[selGrupoPagina.selectedIndex].textContent || '').trim();
+                        if (txtGrupo && !/todos os participantes/i.test(txtGrupo)) turmaPagina = txtGrupo;
+                    }
+
+                    for (let i = 0; i < foruns.length; i++) {
+                        const f = foruns[i];
+                        const percLeitura = 20 + Math.round(((i + 1) / foruns.length) * 55);
+                        atualizarStatus('executando', `📂 Analisando Fórum ${i + 1}/${foruns.length}...`, f.titulo, percLeitura);
+
+                        const { titulo, sesskey: sessF, discussoes } = await carregarTodasDiscussoesDoForum(f.url, f.docInicial || null);
+                        if (!sesskey && sessF) sesskey = sessF;
+                        const nomeForumReal = titulo || f.titulo || 'Fórum';
+
+                        const forumIdsUnicos = Array.from(new Set(discussoes.map(d => d.forumId).filter(id => id > 0)));
+                        for (const fId of forumIdsUnicos) {
+                            if (!cacheMetadadosPorForumId.has(fId) && sesskey) {
+                                const metaMap = await buscarMetadadosDiscussoesForumAjax(fId, sesskey);
+                                cacheMetadadosPorForumId.set(fId, metaMap);
+                            }
+                        }
+
+                        discussoes.forEach(d => {
+                            const metaMap = cacheMetadadosPorForumId.get(d.forumId);
+                            const meta = metaMap ? metaMap.get(d.discussionId) : null;
+                            const createdTs = d.createdTimestamp || (meta && meta.created) || 0;
+                            const temPrazoFinal = Boolean(d.temPrazo || (meta && meta.temPrazo));
+                            const turnoRecalc = detectarTurnoDiscussaoForum(d.titulo, createdTs);
+                            let dataISOFinal = d.dataISO;
+                            if (!dataISOFinal && createdTs > 946684800) {
+                                dataISOFinal = formatarDataLocalYYYYMMDD(new Date(createdTs * 1000));
+                            }
+                            todosItens.push({
+                                ...d,
+                                firstPostId: (meta && meta.firstPostId) || d.firstPostId || 0,
+                                createdTimestamp: createdTs,
+                                dataISO: dataISOFinal,
+                                temPrazo: temPrazoFinal,
+                                turnoSugerido: turnoRecalc.turno,
+                                origemTurno: turnoRecalc.origem,
+                                horaPostagemTexto: turnoRecalc.horaTexto,
+                                nomeForum: nomeForumReal,
+                                cursoNome,
+                                turmaPagina,
+                                tipoForum: f.tipo
+                            });
+                        });
+                    }
+
+                    if (!sesskey) {
+                        atualizarStatus('erro', '🔒 Sessão Inválida', 'Sesskey não encontrada. Recarregue a página (F5) e tente novamente.', 100);
+                        return;
+                    }
+
+                    const rotuloTurno = filtroTurmaInicial === 'tarde' ? 'Tarde (V)' : 'Manhã (M)';
+                    atualizarStatus('pronto', `⏰ Selecione os Tópicos — ${rotuloTurno}`, 'Revise os tópicos e clique em Aplicar Prazo.', 100);
+                    abrirPopupPrazoForuns({
+                        dataRefISO,
+                        dataRefBR,
+                        todosItens,
+                        sesskey,
+                        filtroTurmaInicial,
+                        aoAtualizarStatusPainel: atualizarStatus
+                    });
+                });
+            }
+
+            const linhaBotoesPrazo = document.createElement('div');
+            linhaBotoesPrazo.style.cssText = 'display:flex; gap:5px;';
+
+            const btnPrazoManha = criarBotao('⏰ Prazo Manhã (M)', '#1d4ed8');
+            btnPrazoManha.title = 'Aplica "Com prazo" (08:00–12:00) somente nas turmas da manhã (código M)';
+            btnPrazoManha.addEventListener('click', () => executarAplicarPrazoForuns('manha'));
+
+            const btnPrazoTarde = criarBotao('⏰ Prazo Tarde (V)', '#e65100');
+            btnPrazoTarde.title = 'Aplica "Com prazo" (14:00–18:00) somente nas turmas da tarde (código V)';
+            btnPrazoTarde.addEventListener('click', () => executarAplicarPrazoForuns('tarde'));
+
+            linhaBotoesPrazo.appendChild(btnPrazoManha);
+            linhaBotoesPrazo.appendChild(btnPrazoTarde);
+            corpo.appendChild(linhaBotoesPrazo);
+        }
+
+        const ehPaginaForumPost =
+            /\/mod\/forum\/post\.php/i.test(window.location.pathname) ||
+            Boolean(document.querySelector('form#mformforum select[name="timestart[day]"]'));
+
+        if (ehPaginaForumPost && !tabelaParticipantes && !secaoRestricoes) {
+            const boxPostPrazo = document.createElement('div');
+            boxPostPrazo.style.cssText = 'display:flex; flex-direction:column; gap:5px;';
+
+            const linhaPost = document.createElement('div');
+            linhaPost.style.cssText = 'display:flex; gap:6px; align-items:center; justify-content:space-between;';
+
+            const lblDataPost = document.createElement('span');
+            lblDataPost.textContent = '📅 Data do prazo:';
+            lblDataPost.style.cssText = 'font-size:11.5px; font-weight:bold; color:#1e293b;';
+
+            const inputDataPost = criarInputDataPainel();
+            inputDataPost.title = 'Data para preencher em Início e Fim da exibição neste formulário';
+
+            const btnManhaPost = criarBotao('☀️ Manhã 08–12', '#001ae6');
+            btnManhaPost.style.fontSize = '11px';
+            btnManhaPost.style.padding = '7px 6px';
+            btnManhaPost.addEventListener('click', () => {
+                const form = document.querySelector('form#mformforum, form[action*="post.php"]');
+                const dt = obterDataDoPainel();
+                const res = aplicarHorarioNoFormularioForumDOM(form, {
+                    ano: dt.ano,
+                    mes: dt.mes,
+                    dia: dt.dia,
+                    turno: 'manha',
+                    disparoEventos: true
+                });
+                if (res.ok) {
+                    const br = `${String(dt.dia).padStart(2, '0')}/${String(dt.mes).padStart(2, '0')}/${dt.ano}`;
+                    atualizarStatus('sucesso', '☀️ Prazo Manhã Definido', `${br} • 08:00 às 12:00 aplicado no formulário.`, 100);
+                } else {
+                    atualizarStatus('erro', '⚠️ Campo Indisponível', res.erro || 'Expanda o formulário avançado do tópico.', 100);
+                }
+            });
+
+            const btnTardePost = criarBotao('🌇 Tarde 14–18', '#e65100');
+            btnTardePost.style.fontSize = '11px';
+            btnTardePost.style.padding = '7px 6px';
+            btnTardePost.addEventListener('click', () => {
+                const form = document.querySelector('form#mformforum, form[action*="post.php"]');
+                const dt = obterDataDoPainel();
+                const res = aplicarHorarioNoFormularioForumDOM(form, {
+                    ano: dt.ano,
+                    mes: dt.mes,
+                    dia: dt.dia,
+                    turno: 'tarde',
+                    disparoEventos: true
+                });
+                if (res.ok) {
+                    const br = `${String(dt.dia).padStart(2, '0')}/${String(dt.mes).padStart(2, '0')}/${dt.ano}`;
+                    atualizarStatus('sucesso', '🌇 Prazo Tarde Definido', `${br} • 14:00 às 18:00 aplicado no formulário.`, 100);
+                } else {
+                    atualizarStatus('erro', '⚠️ Campo Indisponível', res.erro || 'Expanda o formulário avançado do tópico.', 100);
+                }
+            });
+
+            linhaPost.appendChild(lblDataPost);
+            linhaPost.appendChild(inputDataPost);
+            boxPostPrazo.appendChild(linhaPost);
+
+            const linhaPostBtns = document.createElement('div');
+            linhaPostBtns.style.cssText = 'display:flex; gap:5px;';
+            linhaPostBtns.appendChild(btnManhaPost);
+            linhaPostBtns.appendChild(btnTardePost);
+            boxPostPrazo.appendChild(linhaPostBtns);
+
+            corpo.appendChild(boxPostPrazo);
+        }
+
+        // =====================================================================
+        // MÓDULO 3: CENTRAL DE FALTAS (MOODLE -> .XLS -> FERIADOS -> PORTAL)
+        // =====================================================================
+        let aguardandoCentralFaltasTimer = null;
+
+        function extrairContextoEncontroMoodle() {
+            const candidatos = [
+                document.querySelector('#page-navbar nav[aria-label="Barra de navegação"] ol.breadcrumb a[href*="course/view.php?id="]'),
+                document.querySelector('ol.breadcrumb a[href*="course/view.php?id="]'),
+                document.querySelector('#page-navbar ol.breadcrumb li.breadcrumb-item:nth-child(2) > a'),
+                document.querySelector('#page-navbar ol.breadcrumb li.breadcrumb-item:nth-child(2) > span'),
+                document.querySelector('#page-navbar ol.breadcrumb li.breadcrumb-item:nth-child(2)')
+            ];
+            const linkCursoBreadcrumb = candidatos.find(el => {
+                if (!el) return false;
+                const t = (el.textContent || '').trim();
+                return Boolean(t) && !/^(p[aá]gina\s+inicial|painel|meus\s+cursos|cursos|unidade\s+bojador|home|dashboard)$/i.test(t);
+            }) || null;
+            const codigoEncontro = linkCursoBreadcrumb ? (linkCursoBreadcrumb.textContent || '').trim() : '';
+            const tituloEncontro = linkCursoBreadcrumb ? (linkCursoBreadcrumb.getAttribute('title') || '').trim() : '';
+            const dt = obterDataDoPainel();
+            const dataAulaISO = `${dt.ano}-${String(dt.mes).padStart(2, '0')}-${String(dt.dia).padStart(2, '0')}`;
+            return { codigoEncontro, tituloEncontro, dataAulaISO };
+        }
+
+        const ctxInicialEncontro = extrairContextoEncontroMoodle();
+        const btnCentralFaltas = document.createElement('button');
+        btnCentralFaltas.type = 'button';
+        btnCentralFaltas.textContent = ctxInicialEncontro.codigoEncontro
+            ? `📋 Lançar Faltas • ${ctxInicialEncontro.codigoEncontro}`
+            : '📋 Lançar Faltas (Portal)';
+        btnCentralFaltas.title = 'Captura o código do encontro atual e abre a Central de Faltas (.xls + Feriados + Portal do Professor)';
+        btnCentralFaltas.style.cssText = `
+            background: #0f766e; color: #ffffff; border: 1px solid #0d9488;
+            padding: 10px 12px; border-radius: 6px; cursor: pointer;
+            font-weight: bold; font-size: 12px; text-align: center; width: 100%;
             transition: opacity 0.2s ease;
         `;
-        btnAbrirAuditorPanda.addEventListener('click', () => {
-            abrirModalAuditorPanda();
-            atualizarStatus('pronto', '🐼 Auditor Panda Aberto', 'Selecione os Módulos/Encontros no painel central para iniciar a varredura.');
+        btnCentralFaltas.addEventListener('click', async () => {
+            const ctx = extrairContextoEncontroMoodle();
+            if (ctx.codigoEncontro && navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(ctx.codigoEncontro).catch(() => {});
+            }
+            try {
+                window.postMessage({
+                    canal: 'DEMA_ABRIR_CENTRAL_FALTAS',
+                    contexto: ctx
+                }, obterTargetOriginSeguro());
+            } catch (e) {}
+
+            if (aguardandoCentralFaltasTimer) clearTimeout(aguardandoCentralFaltasTimer);
+            aguardandoCentralFaltasTimer = setTimeout(() => {
+                aguardandoCentralFaltasTimer = null;
+                const infoCod = ctx.codigoEncontro ? `Código "${ctx.codigoEncontro}" copiado.` : 'Nenhum código encontrado no breadcrumb.';
+                atualizarStatus('pronto', '📋 Use a Extensão Chrome', `${infoCod} Abra a Central pelo ícone da extensão na barra do navegador.`);
+            }, 600);
         });
-        corpo.appendChild(btnAbrirAuditorPanda);
+        corpo.appendChild(btnCentralFaltas);
 
         corpo.appendChild(visorContainer);
         corpo.appendChild(rodapeBaseInfo);
@@ -7546,11 +10909,29 @@
         const diaHojeCodigo = obterCodigoDiaDeData(new Date());
         if (secaoRestricoes && verificarSeEhPeNaEstrada()) {
             atualizarStatus('erro', '⛔ Bloco "Pé na Estrada" Detectado!', 'Atenção: Este bloco normalmente NÃO leva restrição de acesso.');
+        } else if (ehPaginaForumPost) {
+            atualizarStatus(
+                'pronto',
+                '⏰ Prazo Rápido no Tópico',
+                'Use Manhã (08:00–12:00) ou Tarde (14:00–18:00) no formulário ou aqui no painel.'
+            );
+        } else if (ehPaginaForumView) {
+            atualizarStatus(
+                'pronto',
+                '🔒 Fóruns: Bloqueio e Prazo',
+                'Bloqueie tópicos antigos ou clique em "⏰ Aplicar Prazo" (08–12 / 14–18).'
+            );
+        } else if (/\/course\/(?:modedit|editsection)\.php/i.test(location.pathname + location.search)) {
+            atualizarStatus(
+                'pronto',
+                '✏️ Edição de Atividade',
+                'Edite e salve normalmente. Para vídeos, use o auditor 🐼 no topo do painel.'
+            );
         } else if (!tabelaParticipantes && !secaoRestricoes) {
             atualizarStatus(
                 'pronto',
-                '🐼 Pronto para Auditar Vídeos',
-                'Clique em "Auditar Vídeos Panda" acima para varrer Módulos e Encontros.'
+                '📋 Pronto para Lançar Faltas',
+                'Clique em "Lançar Faltas" acima ou use 🐼 no topo para auditar vídeos.'
             );
         } else {
             atualizarStatus(
@@ -7561,7 +10942,11 @@
         }
 
         document.body.appendChild(painel);
+        if (window.DEMA_PANEL_DRAG && typeof window.DEMA_PANEL_DRAG.ativar === 'function') {
+            controleArraste = window.DEMA_PANEL_DRAG.ativar(painel, header, 'dema_moodle_painel_pos_v1');
+        }
         injetarBotoesAuditoriaNosEncontrosDaPagina();
+        inicializarControlesPrazoNoFormularioMoodle(obterDataDoPainel, atualizarStatus);
         return true;
     }
 

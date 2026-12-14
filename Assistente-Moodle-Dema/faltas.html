@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Central de Faltas — Assistente Moodle Demà</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      line-height: 1.45;
+    }
+    .topbar {
+      background: #001ae6;
+      color: #ffffff;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 10px rgba(0, 26, 230, 0.25);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .topbar-left img {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: #fff;
+      padding: 2px;
+    }
+    .topbar h1 { margin: 0; font-size: 18px; }
+    .topbar p { margin: 2px 0 0; font-size: 12px; opacity: 0.9; }
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .container {
+      max-width: 1240px;
+      margin: 20px auto;
+      padding: 0 18px 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 15.5px;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .muted { color: #64748b; font-size: 12.5px; }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      transition: opacity 0.15s ease;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: #001ae6; color: #fff; }
+    .btn-success { background: #15803d; color: #fff; }
+    .btn-orange { background: #e65100; color: #fff; }
+    .btn-light { background: #e2e8f0; color: #1e293b; }
+    .btn-white { background: #ffffff; color: #001ae6; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; }
+    .grid-contexto {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    .campo {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .campo label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .campo input, .campo select {
+      padding: 8px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 13px;
+      background: #ffffff;
+      color: #0f172a;
+    }
+    .linha-inline {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .linha-inline input { flex: 1; }
+    .dropzone {
+      margin-top: 14px;
+      border: 2px dashed #60a5fa;
+      border-radius: 10px;
+      background: #eff6ff;
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .dropzone.dragover {
+      background: #dbeafe;
+      border-color: #001ae6;
+    }
+    .arquivos-lista {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .chip-arquivo {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+    }
+    .kpi {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid #001ae6;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi.verde { border-left-color: #16a34a; }
+    .kpi.laranja { border-left-color: #e65100; }
+    .kpi.roxo { border-left-color: #7c3aed; }
+    .kpi-rotulo { font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase; }
+    .kpi-valor { font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+    .barra-progresso-wrap {
+      margin-top: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      height: 10px;
+      overflow: hidden;
+      display: none;
+    }
+    .barra-progresso {
+      height: 100%;
+      width: 0%;
+      background: #001ae6;
+      transition: width 0.2s ease;
+    }
+    .alerta {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      margin-top: 10px;
+      display: none;
+    }
+    .alerta.info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; display: block; }
+    .alerta.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; display: block; }
+    .alerta.aviso { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; display: block; }
+    .alerta.erro { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; display: block; }
+    .filtros-tabela {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .tabela-wrap {
+      overflow-x: auto;
+      max-height: 460px;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: #f8fafc;
+      color: #334155;
+      font-weight: 700;
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid #cbd5e1;
+      z-index: 1;
+    }
+    tbody td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: middle;
+    }
+    tbody tr.linha-feriado { background: #fefce8; }
+    tbody tr.linha-alerta { background: #fff7ed; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-feriado { background: #fef3c7; color: #92400e; }
+    .badge-alerta { background: #fee2e2; color: #991b1b; }
+    .badge-info { background: #dbeafe; color: #1e40af; }
+    .grid-fila {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .card-turma {
+      border: 1px solid #cbd5e1;
+      border-left: 4px solid #001ae6;
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .card-turma.sem-ambiente { border-left-color: #dc2626; background: #fef2f2; }
+    .rodape-seguranca {
+      text-align: center;
+      font-size: 11.5px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img src="icon48.png" alt="Logo">
+      <div>
+        <h1>Central de Faltas — Portal do Professor</h1>
+        <p>Moodle → .xls (OneDrive) → Feriados (todos os tipos) → Diário de Classe / Frequência</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-white" id="btn-focar-portal">🖥️ Abrir Portal do Professor</button>
+      <button type="button" class="btn btn-light" id="btn-limpar-sessao">🗑️ Limpar Sessão</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>
+        <span>1. Código do Encontro, Data e Relatórios (.xls)</span>
+        <span class="muted" id="info-contexto-moodle">Aguardando arquivo .xls ou código do Moodle</span>
+      </h2>
+      <div class="grid-contexto">
+        <div class="campo">
+          <label for="input-codigo-encontro">Código do Encontro (Moodle)</label>
+          <div class="linha-inline">
+            <input type="text" id="input-codigo-encontro" placeholder="Ex.: ESPEC_ADM3872_UB_53">
+            <button type="button" class="btn btn-light btn-sm" id="btn-copiar-codigo" title="Copiar código para pesquisar no OneDrive">📋 Copiar</button>
+          </div>
+        </div>
+        <div class="campo">
+          <label for="input-data-aula">Data da Aula (Etapa/Data no Portal)</label>
+          <input type="date" id="input-data-aula">
+        </div>
+        <div class="campo">
+          <label>Ações Rápidas</label>
+          <div class="linha-inline">
+            <button type="button" class="btn btn-primary" id="btn-verificar-feriados" disabled>📅 Verificar Feriados</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="dropzone" id="dropzone-xls">
+        <strong>📄 Arraste aqui o(s) arquivo(s) <code>.xls</code> ou <code>.xlsx</code> baixados do OneDrive</strong>
+        <div class="muted" style="margin-top:4px;">Suporta múltiplos arquivos (Manhã + Tarde, diferentes encontros). Clique para selecionar no computador.</div>
+        <input type="file" id="input-arquivos-xls" multiple accept=".xls,.xlsx,.html,.htm,.csv" style="display:none;">
+      </div>
+
+      <div class="arquivos-lista" id="lista-arquivos"></div>
+      <div class="barra-progresso-wrap" id="barra-progresso-wrap">
+        <div class="barra-progresso" id="barra-progresso"></div>
+      </div>
+      <div class="alerta" id="alerta-principal"></div>
+    </section>
+
+    <section class="kpis">
+      <div class="kpi">
+        <div class="kpi-rotulo">Total no(s) .xls</div>
+        <div class="kpi-valor" id="kpi-total">0</div>
+      </div>
+      <div class="kpi laranja">
+        <div class="kpi-rotulo">Abonados (Feriado)</div>
+        <div class="kpi-valor" id="kpi-feriados">0</div>
+      </div>
+      <div class="kpi verde">
+        <div class="kpi-rotulo">Lançar Falta (A)</div>
+        <div class="kpi-valor" id="kpi-lancar">0</div>
+      </div>
+      <div class="kpi roxo">
+        <div class="kpi-rotulo">Turmas na Fila</div>
+        <div class="kpi-valor" id="kpi-turmas">0</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>2. Conferência de Ausentes × Feriados (Municipal, Estadual, Nacional, Ponto Facultativo e Comemorativo)</span>
+        <span class="muted" id="resumo-cidades"></span>
+      </h2>
+
+      <div class="filtros-tabela">
+        <input type="text" id="filtro-busca-tabela" placeholder="Filtrar por RA, Nome, Turma ou Cidade..." style="flex:1; min-width:220px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px;">
+        <select id="filtro-status-tabela" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px;">
+          <option value="TODOS">Mostrar: Todos</option>
+          <option value="LANCAR">Apenas: Lançar Falta (A)</option>
+          <option value="FERIADO">Apenas: Abonados por Feriado</option>
+          <option value="ALERTA">Apenas: Verificar Manual / Erro</option>
+        </select>
+        <select id="filtro-tutor-tabela" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px;">
+          <option value="TODOS">Tutor (base): Todos</option>
+        </select>
+        <button type="button" class="btn btn-light btn-sm" id="btn-marcar-todos">☑️ Marcar visíveis</button>
+        <button type="button" class="btn btn-light btn-sm" id="btn-desmarcar-todos">⬜ Desmarcar visíveis</button>
+      </div>
+
+      <div class="tabela-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:42px;">Lançar</th>
+              <th>RA</th>
+              <th>Nome</th>
+              <th>Turma</th>
+              <th>Cidade / UF</th>
+              <th>Status Feriado</th>
+              <th>Ações</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-ausentes">
+            <tr>
+              <td colspan="7" class="muted" style="text-align:center; padding:24px;">Carregue um ou mais arquivos <code>.xls</code> acima para visualizar os jovens ausentes.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>3. Fila Agrupada por Estado (UF) e Turma — Portal do Professor</span>
+        <button type="button" class="btn btn-success" id="btn-enviar-portal" disabled>🚀 Enviar Fila para Portal do Professor</button>
+      </h2>
+      <div class="muted">Cada bloco abaixo corresponde a um Estado/Ambiente e Turma a ser preenchida no Diário de Classe (Frequência).</div>
+      <div class="grid-fila" id="grid-fila"></div>
+    </section>
+
+    <div class="rodape-seguranca">
+      🔒 Segurança: nenhuma senha, login ou token é armazenado em JSON ou no navegador. A automação utiliza exclusivamente as sessões autenticadas por você.
+    </div>
+  </main>
+
+  <script src="shared-config.js"></script>
+  <script src="xlsx-parser.js"></script>
+  <script src="faltas-parser.js"></script>
+  <script src="faltas.js"></script>
+</body>
+</html>
